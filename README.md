@@ -41,7 +41,7 @@ python3 -m hiv_assemble --input /path/to/fastq --output /path/to/out --forward-p
 
 1. 同样先完成打包。
 2. 运行 `packaging/windows/install.ps1`。安装程序会检测已有 WSL，必要时提示一步启用 Ubuntu 24.04，并把 Linux 版 CAP3 和 fastp 部署到 `/opt/hiv-amplicon/`。
-3. 如果暂时不能使用 WSL，程序会改用 Cygwin 版 CAP3 和随包的 Windows `fastp.exe`。
+3. 如果暂时不能使用 WSL，程序会改用 Cygwin 版 CAP3 和随包的 Windows `fastp.exe`。cutadapt 和 cd-hit-est 从程序目录的 `tools` 中查找。
 
 CAP3 仅限非营利使用。详见程序“关于”窗口。
 
