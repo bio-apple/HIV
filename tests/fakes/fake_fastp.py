@@ -29,7 +29,11 @@ def main() -> int:
     index = 0
     while index < len(args):
         key = args[index]
-        if key.startswith("-") and index + 1 < len(args):
+        if key in {"--cut_front", "--cut_tail", "--dedup"}:
+            values[key] = True
+            index += 1
+            continue
+        if key.startswith("-") and index + 1 < len(args) and not args[index + 1].startswith("-"):
             values[key] = args[index + 1]
             index += 2
             continue

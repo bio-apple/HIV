@@ -28,7 +28,7 @@ from hiv_assemble.versions import (
 
 ABOUT_TEXT = f"""HIVAmpliconAssemble
 
-用途：对 HIV 扩增子 Illumina 双端读段进行 fastp 质量控制、FLASH 合并、去冗余，并用 CAP3 做 de novo 组装，输出 contig FASTA。
+用途：对 HIV 扩增子 Illumina 双端读段进行 fastp 质量控制、去引物、FLASH 合并、去冗余，并用 CAP3 做 de novo 组装，输出 contig FASTA。
 
 FLASH {FLASH_VERSION}
 出处：https://ccb.jhu.edu/software/FLASH/
@@ -37,6 +37,14 @@ FLASH {FLASH_VERSION}
 fastp {FASTP_VERSION}
 出处：https://github.com/OpenGene/fastp
 许可：MIT
+
+cutadapt 5.2
+出处：https://cutadapt.readthedocs.io/
+许可：MIT
+
+cd-hit-est 4.8.1
+出处：https://github.com/weizhongli/cdhit
+许可：GPL
 
 CAP3 {CAP3_VERSION}
 出处：https://faculty.sites.iastate.edu/xqhuang/cap3-assembly-program
@@ -52,7 +60,7 @@ class App(tk.Tk):
     def __init__(self) -> None:
         super().__init__()
         self.title(APP_NAME)
-        self.geometry("820x680")
+        self.geometry("820x740")
         self.cancel_event = threading.Event()
         self.worker: threading.Thread | None = None
         settings = load_settings()
@@ -64,6 +72,8 @@ class App(tk.Tk):
         self.flash_mismatch_var = tk.StringVar(value=str(settings.get("flash_max_mismatch", FLASH_MAX_MISMATCH)))
         self.cap3_overlap_var = tk.StringVar(value=str(settings.get("cap3_overlap", CAP3_OVERLAP)))
         self.cap3_identity_var = tk.StringVar(value=str(settings.get("cap3_identity", CAP3_IDENTITY)))
+        self.forward_primer_var = tk.StringVar(value=settings.get("forward_primer", ""))
+        self.reverse_primer_var = tk.StringVar(value=settings.get("reverse_primer", ""))
         self.runtime_var = tk.StringVar(value="运行环境：尚未检测")
         self.status_var = tk.StringVar(value="就绪")
         self.pair_summary_var = tk.StringVar(value="配对摘要：尚未扫描")
@@ -104,6 +114,10 @@ class App(tk.Tk):
         ttk.Entry(advanced, textvariable=self.cap3_overlap_var, width=10).grid(row=1, column=1, sticky="w", padx=8)
         ttk.Label(advanced, text="CAP3 重叠一致性 -p").grid(row=1, column=2, sticky="w", padx=8)
         ttk.Entry(advanced, textvariable=self.cap3_identity_var, width=10).grid(row=1, column=3, sticky="w", padx=8)
+        ttk.Label(advanced, text="正向引物").grid(row=2, column=0, sticky="w", padx=8, pady=4)
+        ttk.Entry(advanced, textvariable=self.forward_primer_var, width=28).grid(row=2, column=1, sticky="w", padx=8)
+        ttk.Label(advanced, text="反向引物").grid(row=2, column=2, sticky="w", padx=8)
+        ttk.Entry(advanced, textvariable=self.reverse_primer_var, width=28).grid(row=2, column=3, sticky="w", padx=8)
 
         ttk.Label(frm, textvariable=self.pair_summary_var, wraplength=760).grid(
             row=5, column=0, columnspan=3, sticky="w", **pad
@@ -156,6 +170,7 @@ class App(tk.Tk):
             self.runtime_var.set(
                 f"运行环境：{tools.host_arch or '未知'}；FLASH {tools.flash_version}；"
                 f"fastp {tools.fastp_version}（{tools.fastp_label}）；"
+                f"cutadapt {tools.cutadapt_version}；"
                 f"CAP3 {tools.cap3_version}（{tools.cap3_label}）"
             )
         except BatchError as exc:
@@ -169,6 +184,8 @@ class App(tk.Tk):
                 flash_max_mismatch=float(self.flash_mismatch_var.get().strip()),
                 cap3_overlap=int(self.cap3_overlap_var.get().strip()),
                 cap3_identity=int(self.cap3_identity_var.get().strip()),
+                forward_primer=self.forward_primer_var.get(),
+                reverse_primer=self.reverse_primer_var.get(),
             )
             options.validate()
         except ValueError:

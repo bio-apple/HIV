@@ -3,6 +3,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 
 from hiv_assemble.errors import BatchError
+from hiv_assemble.primers import primers_enabled, validate_primers
 from hiv_assemble.versions import (
     CAP3_IDENTITY,
     CAP3_OVERLAP,
@@ -21,6 +22,8 @@ class AnalysisOptions:
     cap3_identity: int = CAP3_IDENTITY
     header_validation: str = "strict"
     header_sample_size: int = 10000
+    forward_primer: str = ""
+    reverse_primer: str = ""
 
     def validate(self) -> None:
         if self.max_unique < 1:
@@ -37,3 +40,7 @@ class AnalysisOptions:
             raise BatchError("标题校验模式必须是 strict、sampled 或 basic")
         if self.header_sample_size < 1:
             raise BatchError("标题抽查条数必须大于 0")
+        self.forward_primer, self.reverse_primer = validate_primers(self.forward_primer, self.reverse_primer)
+
+    def trim_primers(self) -> bool:
+        return primers_enabled(self.forward_primer, self.reverse_primer)

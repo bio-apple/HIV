@@ -3,9 +3,9 @@ from __future__ import annotations
 import shutil
 from pathlib import Path
 
-from hiv_assemble.derep import write_derep_fasta
+from hiv_assemble.derep import parse_cdhit_clusters, records_from_clusters
 from hiv_assemble.errors import BatchError, CancelledError, SampleError
-from hiv_assemble.external import run_cap3, run_fastp, run_flash
+from hiv_assemble.external import run_cap3, run_cdhit_est, run_cutadapt, run_fastp, run_flash
 from hiv_assemble.fastq.manifest import write_sample_manifest
 from hiv_assemble.fastq.pairing import apply_manual_pair, scan_fastq_folder
 from hiv_assemble.logging_setup import configure_batch_logging
@@ -20,7 +20,7 @@ from hiv_assemble.reads import (
 )
 from hiv_assemble.runtime import Toolchain, detect_toolchain
 from hiv_assemble.summary import write_batch_summary
-from hiv_assemble.versions import DEFAULT_MAX_UNIQUE
+from hiv_assemble.versions import CDHIT_MIN_LENGTH, DEFAULT_MAX_UNIQUE
 
 
 def run_batch(
@@ -60,11 +60,13 @@ def run_batch(
     runtime = _runtime_text(tools)
     logger.info("开始批次。系统架构：%s", tools.host_arch or "未知")
     logger.info(
-        "工具版本：FLASH %s（%s）；fastp %s（%s）；CAP3 %s（%s）",
+        "工具版本：FLASH %s（%s）；fastp %s（%s）；cutadapt %s；cd-hit-est %s；CAP3 %s（%s）",
         tools.flash_version,
         tools.flash_arch or "未知",
         tools.fastp_version,
         tools.fastp_label,
+        tools.cutadapt_version or "未记录",
+        tools.cdhit_version or "未记录",
         tools.cap3_version,
         tools.cap3_label,
     )
@@ -91,6 +93,8 @@ def run_batch(
                 f"host {tools.host_arch or '未知'}\n"
                 f"FLASH {tools.flash_version} ({tools.flash_arch or '未知'})\n"
                 f"fastp {tools.fastp_version} ({tools.fastp_label}, {tools.fastp_arch or '未知'})\n"
+                f"cutadapt {tools.cutadapt_version or '未记录'} ({tools.cutadapt_label or '未记录'})\n"
+                f"cd-hit-est {tools.cdhit_version or '未记录'} ({tools.cdhit_label or '未记录'})\n"
                 f"CAP3 {tools.cap3_version} ({tools.cap3_label}, {tools.cap3_arch or '未知'})\n"
             ),
             encoding="utf-8",
@@ -150,18 +154,68 @@ def _run_sample(sample, sample_dir, options, tools, progress, cancel_event, inde
         cancel_event=cancel_event,
     )
 
+    flash_r1, flash_r2 = clean_r1, clean_r2
+    primer_note = ""
+    if options.trim_primers():
+        _report(progress, sample.name, "去引物", index, total, runtime)
+        flash_r1, flash_r2, kept, dropped = run_cutadapt(
+            tools,
+            sample.name,
+            clean_r1,
+            clean_r2,
+            sample_dir,
+            options.forward_primer,
+            options.reverse_primer,
+            cancel_event,
+        )
+        (sample_dir / "primer.log").write_text(
+            (
+                f"tool cutadapt\n"
+                f"forward {options.forward_primer}\n"
+                f"reverse {options.reverse_primer}\n"
+                f"kept_pairs {kept}\n"
+                f"dropped_pairs {dropped}\n"
+            ),
+            encoding="utf-8",
+        )
+        logger.info("样本 %s 去引物后保留 %s 对，丢掉 %s 对", sample.name, kept, dropped)
+        if kept == 0:
+            raise SampleError(f"样本 {sample.name} 在去引物后没有剩余读段")
+        validate_pair(
+            flash_r1,
+            flash_r2,
+            sample_name=sample.name,
+            after_qc=True,
+            mode=options.header_validation,
+            sample_size=options.header_sample_size,
+            cancel_event=cancel_event,
+        )
+        primer_note = f"，去引物后读段对 {kept}"
+
     _report(progress, sample.name, "FLASH 合并", index, total, runtime)
-    merged_fastq = run_flash(tools, clean_r1, clean_r2, sample_dir, cancel_event, options)
+    merged_fastq = run_flash(tools, flash_r1, flash_r2, sample_dir, cancel_event, options)
     sequences = fastq_to_fasta_sequences(merged_fastq)
     if not sequences:
         raise SampleError("FLASH 没有合并出任何读段")
 
     merged_fasta = sample_dir / "merged.fasta"
     write_fasta(merged_fasta, [(f"merged{i}", seq) for i, seq in enumerate(sequences, start=1)])
+    kept = [(f"merged{i}", seq) for i, seq in enumerate(sequences, start=1) if len(seq) >= CDHIT_MIN_LENGTH]
+    if not kept:
+        raise SampleError(f"去掉短于 {CDHIT_MIN_LENGTH} bp 的序列后没有剩余合并读段")
+    cdhit_fasta = sample_dir / "merged.long.fasta"
+    write_fasta(cdhit_fasta, kept)
 
     _report(progress, sample.name, "去冗余", index, total, runtime)
     derep_fasta = sample_dir / "derep.fasta"
-    write_derep_fasta(derep_fasta, sequences, options.max_unique)
+    cluster_path = run_cdhit_est(tools, cdhit_fasta, sample_dir, cancel_event)
+    sequences_by_id = {name: sequence for name, sequence in read_fasta_records(cdhit_fasta)}
+    records = records_from_clusters(sequences_by_id, parse_cdhit_clusters(cluster_path))
+    write_fasta(derep_fasta, records)
+    if len(records) > options.max_unique:
+        raise SampleError(
+            f"去冗余后序列条数为 {len(records)}，超过上限 {options.max_unique}"
+        )
 
     _report(progress, sample.name, "CAP3 组装", index, total, runtime)
     cap3_contigs = run_cap3(tools, derep_fasta, sample_dir, cancel_event, options)
@@ -169,7 +223,7 @@ def _run_sample(sample, sample_dir, options, tools, progress, cancel_event, inde
     if not records:
         raise SampleError("CAP3 没有产出 contig")
     write_fasta(sample_dir / f"{sample.name}.contigs.fasta", records)
-    return f"过滤前读段 {before}，过滤后读段 {after}"
+    return f"过滤前读段 {before}，过滤后读段 {after}{primer_note}"
 
 
 def _scan_from_folder(folder_scan) -> object:

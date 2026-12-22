@@ -11,8 +11,9 @@ from pathlib import Path
 
 from hiv_assemble.errors import CancelledError, SampleError
 from hiv_assemble.options import AnalysisOptions
+from hiv_assemble.primers import reverse_complement_primer
 from hiv_assemble.runtime import Toolchain, needs_ascii_workdir, to_guest_path
-from hiv_assemble.versions import TOOL_TIMEOUT_SECONDS
+from hiv_assemble.versions import CDHIT_MIN_LENGTH, PRIMER_MISMATCH_RATE, TOOL_TIMEOUT_SECONDS
 
 
 def run_fastp(
@@ -45,6 +46,17 @@ def run_fastp(
         _tool_path(toolchain.fastp_mode, out_html),
         "-j",
         _tool_path(toolchain.fastp_mode, out_json),
+        "-q",
+        "20",
+        "--cut_tail_mean_quality",
+        "20",
+        "--cut_window_size",
+        "1",
+        "--cut_front",
+        "--cut_tail",
+        "--length_required",
+        "75",
+        "--dedup",
     ]
     try:
         _run_logged(command, sample_dir / "fastp.log", cancel_event, env=None, cwd=_fastp_cwd(toolchain))
@@ -70,6 +82,69 @@ def read_fastp_counts(path: Path) -> tuple[int, int]:
     except (OSError, KeyError, TypeError, ValueError, json.JSONDecodeError) as exc:
         raise SampleError(f"无法读取 fastp JSON 报告: {path.name}") from exc
     return before, after
+
+
+def run_cutadapt(
+    toolchain: Toolchain,
+    sample_name: str,
+    r1: Path,
+    r2: Path,
+    sample_dir: Path,
+    forward: str,
+    reverse: str,
+    cancel_event,
+) -> tuple[Path, Path, int, int]:
+    if not toolchain.cutadapt_command:
+        raise SampleError("未找到 cutadapt")
+    out_r1 = sample_dir / f"{sample_name}.primer_R1.fastq.gz"
+    out_r2 = sample_dir / f"{sample_name}.primer_R2.fastq.gz"
+    report = sample_dir / f"{sample_name}.cutadapt.json"
+    work_r1, work_r2, work_dir, cleanup = _prepare_work_paths(r1, r2, sample_dir)
+    work_out1 = work_dir / out_r1.name
+    work_out2 = work_dir / out_r2.name
+    work_json = work_dir / report.name
+    command = toolchain.cutadapt_command + [
+        "-a",
+        f"^{forward}...{reverse_complement_primer(reverse)}",
+        "-A",
+        f"^{reverse}...{reverse_complement_primer(forward)}",
+        "-e",
+        str(PRIMER_MISMATCH_RATE),
+        "-m",
+        str(CDHIT_MIN_LENGTH),
+        "--discard-untrimmed",
+        "--json",
+        _native_path(work_json),
+        "-o",
+        _native_path(work_out1),
+        "-p",
+        _native_path(work_out2),
+        _native_path(work_r1),
+        _native_path(work_r2),
+    ]
+    try:
+        _run_logged(command, sample_dir / "cutadapt.log", cancel_event, env=None, cwd=work_dir)
+        _copy_if_needed(work_out1, out_r1)
+        _copy_if_needed(work_out2, out_r2)
+        _copy_if_needed(work_json, report)
+    finally:
+        if cleanup is not None:
+            shutil.rmtree(cleanup, ignore_errors=True)
+    if not out_r1.exists() or not out_r2.exists() or not report.exists():
+        raise SampleError("cutadapt 未生成去引物读段或 JSON 报告")
+    kept, dropped = read_cutadapt_counts(report)
+    return out_r1, out_r2, kept, dropped
+
+
+def read_cutadapt_counts(path: Path) -> tuple[int, int]:
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+        counts = data["read_counts"]
+        kept = int(counts["output"])
+        total = int(counts["input"])
+    except (OSError, KeyError, TypeError, ValueError, json.JSONDecodeError) as exc:
+        raise SampleError(f"无法读取 cutadapt JSON 报告: {path.name}") from exc
+    return kept, total - kept
 
 
 def run_flash(
@@ -108,6 +183,53 @@ def run_flash(
                 if extra.resolve() != dest.resolve():
                     shutil.copy2(extra, dest)
         return target
+    finally:
+        if cleanup is not None:
+            shutil.rmtree(cleanup, ignore_errors=True)
+
+
+def run_cdhit_est(toolchain: Toolchain, fasta: Path, sample_dir: Path, cancel_event) -> Path:
+    if not toolchain.cdhit_command:
+        raise SampleError("未找到 cd-hit-est")
+    work_fasta, work_dir, cleanup = _prepare_single_path(fasta, sample_dir)
+    output = work_dir / "cdhit.fasta"
+    command = toolchain.cdhit_command + [
+        "-i",
+        _native_path(work_fasta),
+        "-o",
+        _native_path(output),
+        "-c",
+        "1.0",
+        "-n",
+        "10",
+        "-r",
+        "0",
+        "-d",
+        "0",
+        "-M",
+        "0",
+        "-T",
+        "1",
+        "-g",
+        "1",
+        "-aS",
+        "1.0",
+        "-aL",
+        "1.0",
+        "-l",
+        "10",
+    ]
+    try:
+        _run_logged(command, sample_dir / "cdhit.log", cancel_event, env=None, cwd=work_dir)
+        cluster_path = Path(str(output) + ".clstr")
+        if not cluster_path.exists():
+            raise SampleError("cd-hit-est 未生成聚类文件")
+        target = sample_dir / "cdhit.fasta.clstr"
+        if cluster_path.resolve() != target.resolve():
+            shutil.copy2(cluster_path, target)
+            if output.exists():
+                shutil.copy2(output, sample_dir / "cdhit.fasta")
+        return target if target.exists() else cluster_path
     finally:
         if cleanup is not None:
             shutil.rmtree(cleanup, ignore_errors=True)

@@ -1,16 +1,17 @@
 # HIVAmpliconAssemble
 
-面向 64 位 Windows 10/11 的 HIV 扩增子分析程序。输入一个文件夹中的 Illumina 双端 FASTQ，先用 fastp 做质量控制，再用 FLASH 合并，去冗余后用 CAP3 组装，输出每个样本的 contig FASTA。
+面向 64 位 Windows 10/11 的 HIV 扩增子分析程序。输入一个文件夹中的 Illumina 双端 FASTQ，先用 fastp 做质量控制，再按提供的引物去引物，然后用 FLASH 合并，去冗余后用 CAP3 组装，输出每个样本的 contig FASTA。
 
 ## 分析流程
 
 1. 扫描输入文件夹这一层，按 Illumina、MGI 和常见 R1/R2 文件名配对。同一文库的多条泳道和分块归入同一样本，不同基因区域保持分开。
 2. 核对 R1/R2 条数、读段标识和标题中的读段方向。
-3. 用 fastp 1.3.3 默认参数做接头切除和质量过滤，不切引物，不去重。
-4. 再次核对清洁双端读段，然后用 FLASH 合并。
-5. 只保留合并读段，转为大写 FASTA，按完全相同或反向互补去冗余。
-6. 标签写成 `>seqN_counts_length`，每种序列只送 1 条给 CAP3。
-7. 主交付物为 `{样本名}.contigs.fasta`。每个样本目录还会保留清洁读段、`{样本名}.fastp.html`、`{样本名}.fastp.json` 和各步骤日志。
+3. 用 fastp 做接头切除、质量过滤和去重：`-q 20 --cut_tail_mean_quality 20 --cut_window_size 1 --cut_front --cut_tail --length_required 75 --dedup`。
+4. 再次核对清洁双端读段。若同时提供了正向引物和反向引物，则用 cutadapt 切除两端引物：`-a ^正向引物...反向引物的反向互补 -A ^反向引物...正向引物的反向互补 -e 0.1 -m 75 --discard-untrimmed`。R1 的 5' 端匹配正向引物，R2 的 5' 端匹配反向引物；若读段 3' 端出现对侧引物的反向互补，也一并切除。5' 端找不到引物，或切除后任一条短于 75 bp，则丢掉这一对。未提供引物时跳过这一步。
+5. 用 FLASH 合并去引物后的双端读段；未去引物时合并清洁双端读段。
+6. 只保留合并读段，转为大写 FASTA，去掉短于 75 bp 的序列，再用 cd-hit-est 去冗余。只有全长完全相同的序列才合并。
+7. 标签写成 `>seqN_counts_length`，每种序列只送 1 条给 CAP3。
+8. 主交付物为 `{样本名}.contigs.fasta`。每个样本目录还会保留清洁读段、`{样本名}.fastp.html`、`{样本名}.fastp.json` 和各步骤日志。去引物后还会保留 `{样本名}.primer_R1.fastq.gz`、`{样本名}.primer_R2.fastq.gz`、`{样本名}.cutadapt.json`、`cutadapt.log` 和 `primer.log`。
 
 FLASH 默认最小重叠为 10，最大错配比例为 0.25。CAP3 默认重叠长度下限为 40，重叠一致性为 80。去冗余后序列上限默认为 20000。这些值可在命令行和图形界面的高级设置中修改。
 
@@ -20,9 +21,10 @@ FLASH 默认最小重叠为 10，最大错配比例为 0.25。CAP3 默认重叠�
 python3 -m hiv_assemble --gui
 python3 -m hiv_assemble --input /path/to/fastq --output /path/to/out
 python3 -m hiv_assemble --input /path/to/fastq --output /path/to/out --flash-min-overlap 10 --flash-max-mismatch 0.25 --cap3-overlap 40 --cap3-identity 80 --max-unique 20000
+python3 -m hiv_assemble --input /path/to/fastq --output /path/to/out --forward-primer ACGTACGTAC --reverse-primer TGCATGCATG
 ```
 
-本机需要能找到 `flash`、`fastp` 和 `cap3`，或把它们放到 `tools/`。启动时会检查这些程序是否存在、是否有运行权限，并读取它们的版本和架构。外部程序单次运行超过 4 小时会终止。每个工具日志会保存完整命令行，标准错误另存为同名 `.stderr.log`。WSL 和 Cygwin 只接收各自的 Linux 路径，不把 Windows 路径和 Linux 路径混用。批次日志写在输出目录的 `batch.log`，同时输出到标准错误。
+本机需要能找到 `flash`、`fastp`、`cutadapt`、`cd-hit-est` 和 `cap3`，或把它们放到 `tools/`。启动时会检查这些程序是否存在、是否有运行权限，并读取它们的版本和架构。外部程序单次运行超过 4 小时会终止。每个工具日志会保存完整命令行，标准错误另存为同名 `.stderr.log`。WSL 和 Cygwin 只接收各自的 Linux 路径，不把 Windows 路径和 Linux 路径混用。批次日志写在输出目录的 `batch.log`，同时输出到标准错误。
 
 ## Windows 使用方式
 
@@ -32,7 +34,7 @@ python3 -m hiv_assemble --input /path/to/fastq --output /path/to/out --flash-min
 
 1. 按 `tools/README.md` 放入官方工具后，在 Windows 上运行 `packaging/windows/build.ps1`。
 2. 运行 `packaging/windows/make_portable.ps1`，得到 `dist/HIVAmpliconAssemble-portable.zip`。
-3. 解压后直接运行 `HIVAmpliconAssemble.exe`，不必安装。程序会在同目录的 `tools` 中查找 FLASH、CAP3 和 fastp。
+3. 解压后直接运行 `HIVAmpliconAssemble.exe`，不必安装。程序会在同目录的 `tools` 中查找 FLASH、CAP3、fastp、cutadapt 和 cd-hit-est。
 
 ### 安装版
 

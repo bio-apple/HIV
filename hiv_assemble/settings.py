@@ -38,5 +38,7 @@ def save_settings(input_dir: str, output_dir: str, options) -> None:
         "flash_max_mismatch": options.flash_max_mismatch,
         "cap3_overlap": options.cap3_overlap,
         "cap3_identity": options.cap3_identity,
+        "forward_primer": options.forward_primer,
+        "reverse_primer": options.reverse_primer,
     }
     settings_path().write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")

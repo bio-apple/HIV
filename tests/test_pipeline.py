@@ -5,12 +5,15 @@ import unittest
 from pathlib import Path
 
 from hiv_assemble.errors import BatchError
+from hiv_assemble.options import AnalysisOptions
 from hiv_assemble.pipeline import run_batch
 from hiv_assemble.runtime import Toolchain
 
 FLASH = Path("/tmp/hiv-tools/FLASH-1.2.11/flash")
 FAKE_CAP3 = Path(__file__).resolve().parent / "fakes" / "fake_cap3.py"
 FAKE_FASTP = Path(__file__).resolve().parent / "fakes" / "fake_fastp.py"
+CDHIT = Path("/Users/yfan/Desktop/bio-apple/HIV/tools/cd-hit-est")
+CUTADAPT = Path("/Users/yfan/Desktop/bio-apple/HIV/tools/cutadapt")
 
 
 def _revcomp(sequence: str) -> str:
@@ -18,17 +21,17 @@ def _revcomp(sequence: str) -> str:
 
 
 def write_pair(folder: Path, sample: str, overlap: bool = True) -> None:
-    # 40 bp reads; overlapping pairs come from a 60 bp fragment.
-    fragment = "ACGTACGTACGTACGTACGTAAAACCCCGGGGTTTTACGTGGGGCCCCAAAATTTTAGCT"
-    left = fragment[:40]
-    right = _revcomp(fragment[-40:]) if overlap else "TGCATGCATGCATGCATGCATGCATGCATGCATGCATGCA"
+    # 80 bp reads; overlapping pairs come from a 100 bp fragment.
+    fragment = "ACGTACGTACGTACGTACGTAAAACCCCGGGGTTTTACGTGGGGCCCCAAAATTTTAGCTACGTACGTAAAACCCCGGGGTTTTAAAACCCCGGGG"
+    left = fragment[:80]
+    right = _revcomp(fragment[-80:]) if overlap else "TGCATGCATGCATGCATGCATGCATGCATGCATGCATGCATGCATGCATGCATGCATGCATGCATGCATGCATGCATGCA"
     r1 = folder / f"{sample}_R1.fastq"
     r2 = folder / f"{sample}_R2.fastq"
-    r1.write_text(f"@{sample}/1\n{left}\n+\n{'I'*40}\n@{sample}b/1\n{left}\n+\n{'I'*40}\n", encoding="ascii")
-    r2.write_text(f"@{sample}/2\n{right}\n+\n{'I'*40}\n@{sample}b/2\n{right}\n+\n{'I'*40}\n", encoding="ascii")
+    r1.write_text(f"@{sample}/1\n{left}\n+\n{'I'*80}\n@{sample}b/1\n{left}\n+\n{'I'*80}\n", encoding="ascii")
+    r2.write_text(f"@{sample}/2\n{right}\n+\n{'I'*80}\n@{sample}b/2\n{right}\n+\n{'I'*80}\n", encoding="ascii")
 
 
-@unittest.skipUnless(FLASH.exists(), "local FLASH binary is required")
+@unittest.skipUnless(FLASH.exists() and CDHIT.exists(), "local FLASH and cd-hit-est are required")
 class PipelineTests(unittest.TestCase):
     def setUp(self):
         FAKE_CAP3.chmod(FAKE_CAP3.stat().st_mode | stat.S_IEXEC)
@@ -43,6 +46,12 @@ class PipelineTests(unittest.TestCase):
             fastp_mode="local",
             fastp_label="fake",
             fastp_command=["python3", str(FAKE_FASTP)],
+            cdhit_command=[str(CDHIT)],
+            cdhit_label="local",
+            cdhit_version="4.8.1",
+            cutadapt_command=[str(CUTADAPT)] if CUTADAPT.exists() else None,
+            cutadapt_label="local",
+            cutadapt_version="5.2",
         )
 
     def test_success_and_continue_after_failure(self):
@@ -132,6 +141,43 @@ class PipelineTests(unittest.TestCase):
             summary = run_batch(long_in, long_out, toolchain=self.toolchain())
             self.assertTrue((long_out / "LONG1" / "LONG1.contigs.fasta").exists())
             self.assertIn("LONG1", summary)
+
+    @unittest.skipUnless(CUTADAPT.exists(), "local cutadapt is required")
+    def test_primer_trim_before_flash(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            inp = root / "in"
+            out = root / "out"
+            inp.mkdir()
+            forward = "GGAAGCTTCC"
+            reverse = "CCTTAATTGG"
+            insert = "TTGACCTGAACCGGTTAAGTTGACCTGAACCGGTTAAGTTGACCTGAACCGGTTAAGTTGACCTGAACCGGTTAAGTTGA"
+            left = forward + insert
+            right = reverse + _revcomp(insert)
+            (inp / "P1_R1.fastq").write_text(
+                f"@P1/1\n{left}\n+\n{'I'*len(left)}\n@P1b/1\n{insert}\n+\n{'I'*len(insert)}\n",
+                encoding="ascii",
+            )
+            (inp / "P1_R2.fastq").write_text(
+                f"@P1/2\n{right}\n+\n{'I'*len(right)}\n@P1b/2\n{right}\n+\n{'I'*len(right)}\n",
+                encoding="ascii",
+            )
+            summary = run_batch(
+                inp,
+                out,
+                toolchain=self.toolchain(),
+                options=AnalysisOptions(forward_primer=forward, reverse_primer=reverse),
+            )
+            primer_r1 = out / "P1" / "P1.primer_R1.fastq.gz"
+            self.assertTrue(primer_r1.exists())
+            self.assertTrue((out / "P1" / "primer.log").exists())
+            self.assertTrue((out / "P1" / "cutadapt.log").exists())
+            self.assertTrue((out / "P1" / "P1.cutadapt.json").exists())
+            self.assertIn("去引物后读段对 1", summary)
+            log = (out / "P1" / "primer.log").read_text(encoding="utf-8")
+            self.assertIn("tool cutadapt", log)
+            self.assertIn("kept_pairs 1", log)
+            self.assertIn("dropped_pairs 1", log)
 
 
 if __name__ == "__main__":

@@ -39,6 +39,8 @@ def build_parser() -> argparse.ArgumentParser:
         default=[],
         help="手动配对，格式为 样本名,R1路径,R2路径，可重复",
     )
+    parser.add_argument("--forward-primer", default="", help="正向引物。与反向引物一起提供时，在 fastp 之后切除")
+    parser.add_argument("--reverse-primer", default="", help="反向引物。与正向引物一起提供时，在 fastp 之后切除")
     parser.add_argument("--gui", action="store_true", help="打开图形界面")
     return parser
 
@@ -61,6 +63,8 @@ def main(argv: list[str] | None = None) -> int:
         cap3_identity=args.cap3_identity,
         header_validation=args.header_validation,
         header_sample_size=args.header_sample_size,
+        forward_primer=args.forward_primer,
+        reverse_primer=args.reverse_primer,
     )
     manual_pairs = []
     for item in args.manual_pair:

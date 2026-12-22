@@ -9,7 +9,13 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from hiv_assemble.errors import BatchError
-from hiv_assemble.versions import CAP3_VERSION, FASTP_VERSION, FLASH_VERSION, VERSION_PROBE_SECONDS
+from hiv_assemble.versions import (
+    CAP3_VERSION,
+    CUTADAPT_VERSION,
+    FASTP_VERSION,
+    FLASH_VERSION,
+    VERSION_PROBE_SECONDS,
+)
 
 UBUNTU_DISTROS = ("Ubuntu-24.04", "Ubuntu")
 WSL_CAP3 = "/opt/hiv-amplicon/cap3"
@@ -35,6 +41,12 @@ class Toolchain:
     flash_arch: str = ""
     fastp_arch: str = ""
     cap3_arch: str = ""
+    cdhit_command: list[str] | None = None
+    cdhit_label: str = ""
+    cdhit_version: str = ""
+    cutadapt_command: list[str] | None = None
+    cutadapt_label: str = ""
+    cutadapt_version: str = ""
 
 
 def app_root() -> Path:
@@ -186,6 +198,8 @@ def choose_fastp(platform: str, wsl_command: list[str] | None, windows_exe: Path
 def detect_toolchain() -> Toolchain:
     host_arch = assert_supported_host()
     flash = find_flash()
+    cdhit = find_cdhit()
+    cutadapt = find_cutadapt()
     system = "nt" if os.name == "nt" else "posix"
     cap3_mode, cap3_label, cap3_command, cygwin_bin = choose_cap3(
         system, _detect_wsl_tool(WSL_CAP3), _detect_cygwin_cap3(), _find_local_cap3()
@@ -216,6 +230,12 @@ def detect_toolchain() -> Toolchain:
         flash_arch=flash_arch,
         fastp_arch=fastp_arch or ("linux" if fastp_mode == "wsl" else ""),
         cap3_arch=cap3_arch or ("linux" if cap3_mode == "wsl" else ""),
+        cdhit_command=[str(cdhit)],
+        cdhit_label=f"本机 cd-hit-est ({cdhit})",
+        cdhit_version=remembered_version(probe_version([str(cdhit)]), "4.8.1"),
+        cutadapt_command=[str(cutadapt)],
+        cutadapt_label=f"本机 cutadapt ({cutadapt})",
+        cutadapt_version=remembered_version(probe_version([str(cutadapt)]), CUTADAPT_VERSION),
     )
 
 
@@ -245,6 +265,42 @@ def _find_local_cap3() -> Path | None:
         return found
     which = shutil.which("cap3")
     return Path(which) if which else None
+
+
+def find_cdhit() -> Path:
+    candidates = [
+        tools_dir() / "cd-hit-est.exe",
+        tools_dir() / "cd-hit-est",
+        Path("/opt/miniconda3/bin/cd-hit-est"),
+    ]
+    for path in candidates:
+        if path.is_file():
+            ensure_local_tool(path, "cd-hit-est")
+            return path
+    found = shutil.which("cd-hit-est")
+    if found:
+        path = Path(found)
+        ensure_local_tool(path, "cd-hit-est")
+        return path
+    raise BatchError("未找到 cd-hit-est。请重新安装程序，或将 cd-hit-est 放到 tools 目录。")
+
+
+def find_cutadapt() -> Path:
+    candidates = [
+        tools_dir() / "cutadapt.exe",
+        tools_dir() / "cutadapt",
+        Path("/opt/miniconda3/bin/cutadapt"),
+    ]
+    for path in candidates:
+        if path.is_file():
+            ensure_local_tool(path, "cutadapt")
+            return path
+    found = shutil.which("cutadapt")
+    if found:
+        path = Path(found)
+        ensure_local_tool(path, "cutadapt")
+        return path
+    raise BatchError("未找到 cutadapt。请重新安装程序，或将 cutadapt 放到 tools 目录。")
 
 
 def _find_local_fastp() -> Path | None:

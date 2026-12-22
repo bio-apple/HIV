@@ -14,4 +14,8 @@ tools/linux/
 tools/fastp
 tools/fastp.exe
 tools/fastp/
+tools/cd-hit-est
+tools/cd-hit-est.exe
+tools/cutadapt
+tools/cutadapt.exe
 
