@@ -221,14 +221,17 @@ def run_cdhit_est(toolchain: Toolchain, fasta: Path, sample_dir: Path, cancel_ev
     try:
         _run_logged(command, sample_dir / "cdhit.log", cancel_event, env=None, cwd=work_dir)
         cluster_path = Path(str(output) + ".clstr")
+        if not output.exists():
+            raise SampleError("cd-hit-est 未生成去冗余 FASTA")
         if not cluster_path.exists():
             raise SampleError("cd-hit-est 未生成聚类文件")
-        target = sample_dir / "cdhit.fasta.clstr"
-        if cluster_path.resolve() != target.resolve():
-            shutil.copy2(cluster_path, target)
-            if output.exists():
-                shutil.copy2(output, sample_dir / "cdhit.fasta")
-        return target if target.exists() else cluster_path
+        target_fasta = sample_dir / "cdhit.fasta"
+        target_clstr = sample_dir / "cdhit.fasta.clstr"
+        if output.resolve() != target_fasta.resolve():
+            shutil.copy2(output, target_fasta)
+        if cluster_path.resolve() != target_clstr.resolve():
+            shutil.copy2(cluster_path, target_clstr)
+        return target_fasta
     finally:
         if cleanup is not None:
             shutil.rmtree(cleanup, ignore_errors=True)

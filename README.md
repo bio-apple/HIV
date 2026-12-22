@@ -11,8 +11,8 @@
 3. 质控：用 fastp 做接头切除和质量过滤：`-q 20 --cut_tail_mean_quality 20 --cut_window_size 1 --cut_front --cut_tail --length_required 75`。
 4. 引物切除：再次核对清洁双端读段。若同时提供了正向引物和反向引物，则用 cutadapt 切除两端引物：`-a ^正向引物...反向引物的反向互补 -A ^反向引物...正向引物的反向互补 -e 0.1 -m 75 --discard-untrimmed`。R1 的 5' 端匹配正向引物，R2 的 5' 端匹配反向引物；若读段 3' 端出现对侧引物的反向互补，也一并切除。5' 端找不到引物，或切除后任一条短于 75 bp，则丢掉这一对。未提供引物时跳过这一步。
 5. 双端合并：用 FLASH 合并去引物后的双端读段；未去引物时合并清洁双端读段。
-6. 去冗余：只保留合并读段，转为大写 FASTA，去掉短于 75 bp 的序列，再用 cd-hit-est 去冗余。只有全长完全相同的序列才合并。标签写成 `>seqN_counts_length`，每种序列只送 1 条给 CAP3。
-7. 组装：用 CAP3 做 de novo 组装。主交付物为 `{样本名}.contigs.fasta`。每个样本目录还会保留清洁读段、`{样本名}.fastp.html`、`{样本名}.fastp.json` 和各步骤日志。去引物后还会保留 `{样本名}.primer_R1.fastq.gz`、`{样本名}.primer_R2.fastq.gz`、`{样本名}.cutadapt.json`、`cutadapt.log` 和 `primer.log`。
+6. 去冗余：只保留合并读段，转为大写 FASTA，去掉短于 75 bp 的序列，再用 cd-hit-est 去冗余。只有全长完全相同的序列才合并。
+7. 组装：把 cd-hit-est 输出的 FASTA 交给 CAP3 做 de novo 组装。主交付物为 `{样本名}.contigs.fasta`。每个样本目录还会保留清洁读段、`cdhit.fasta`、`{样本名}.fastp.html`、`{样本名}.fastp.json` 和各步骤日志。去引物后还会保留 `{样本名}.primer_R1.fastq.gz`、`{样本名}.primer_R2.fastq.gz`、`{样本名}.cutadapt.json`、`cutadapt.log` 和 `primer.log`。
 
 FLASH 默认最小重叠为 10，最大错配比例为 0.25。CAP3 默认重叠长度下限为 40，重叠一致性为 80。去冗余后序列上限默认为 20000。这些值可在命令行和图形界面的高级设置中修改。
 

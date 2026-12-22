@@ -3,7 +3,6 @@ from __future__ import annotations
 import shutil
 from pathlib import Path
 
-from hiv_assemble.cdhit import parse_cdhit_clusters, records_from_clusters
 from hiv_assemble.errors import BatchError, CancelledError, SampleError
 from hiv_assemble.external import run_cap3, run_cdhit_est, run_cutadapt, run_fastp, run_flash
 from hiv_assemble.fastq.manifest import write_sample_manifest
@@ -207,18 +206,17 @@ def _run_sample(sample, sample_dir, options, tools, progress, cancel_event, inde
     write_fasta(cdhit_fasta, kept)
 
     _report(progress, sample.name, "去冗余", index, total, runtime)
-    derep_fasta = sample_dir / "derep.fasta"
-    cluster_path = run_cdhit_est(tools, cdhit_fasta, sample_dir, cancel_event)
-    sequences_by_id = {name: sequence for name, sequence in read_fasta_records(cdhit_fasta)}
-    records = records_from_clusters(sequences_by_id, parse_cdhit_clusters(cluster_path))
-    write_fasta(derep_fasta, records)
+    unique_fasta = run_cdhit_est(tools, cdhit_fasta, sample_dir, cancel_event)
+    records = read_fasta_records(unique_fasta)
+    if not records:
+        raise SampleError("cd-hit-est 没有留下任何序列")
     if len(records) > options.max_unique:
         raise SampleError(
             f"去冗余后序列条数为 {len(records)}，超过上限 {options.max_unique}"
         )
 
     _report(progress, sample.name, "CAP3 组装", index, total, runtime)
-    cap3_contigs = run_cap3(tools, derep_fasta, sample_dir, cancel_event, options)
+    cap3_contigs = run_cap3(tools, unique_fasta, sample_dir, cancel_event, options)
     records = read_fasta_records(cap3_contigs)
     if not records:
         raise SampleError("CAP3 没有产出 contig")
