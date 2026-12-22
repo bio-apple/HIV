@@ -12,7 +12,7 @@ from hiv_assemble.pairing import scan_input_folder
 from hiv_assemble.reads import fastq_to_fasta_sequences, read_fasta_records, validate_pair, write_fasta
 from hiv_assemble.runtime import Toolchain, detect_toolchain
 from hiv_assemble.summary import write_batch_summary
-from hiv_assemble.versions import CAP3_VERSION, DEFAULT_MAX_UNIQUE, FASTP_VERSION, FLASH_VERSION
+from hiv_assemble.versions import DEFAULT_MAX_UNIQUE
 
 
 def run_batch(
@@ -45,12 +45,14 @@ def run_batch(
     output_dir.mkdir(parents=True, exist_ok=True)
     logger = configure_batch_logging(output_dir)
     runtime = _runtime_text(tools)
+    logger.info("开始批次。系统架构：%s", tools.host_arch or "未知")
     logger.info(
-        "开始批次。工具版本：FLASH %s；fastp %s（%s）；CAP3 %s（%s）",
-        FLASH_VERSION,
-        FASTP_VERSION,
+        "工具版本：FLASH %s（%s）；fastp %s（%s）；CAP3 %s（%s）",
+        tools.flash_version,
+        tools.flash_arch or "未知",
+        tools.fastp_version,
         tools.fastp_label,
-        CAP3_VERSION,
+        tools.cap3_version,
         tools.cap3_label,
     )
     rows = [{"sample": sample.name, "status": "pending", "reason": ""} for sample in scan.samples]
@@ -72,7 +74,12 @@ def run_batch(
             shutil.rmtree(sample_dir)
         sample_dir.mkdir(parents=True, exist_ok=True)
         (sample_dir / "versions.txt").write_text(
-            f"FLASH {FLASH_VERSION}\nfastp {FASTP_VERSION} ({tools.fastp_label})\nCAP3 {CAP3_VERSION} ({tools.cap3_label})\n",
+            (
+                f"host {tools.host_arch or '未知'}\n"
+                f"FLASH {tools.flash_version} ({tools.flash_arch or '未知'})\n"
+                f"fastp {tools.fastp_version} ({tools.fastp_label}, {tools.fastp_arch or '未知'})\n"
+                f"CAP3 {tools.cap3_version} ({tools.cap3_label}, {tools.cap3_arch or '未知'})\n"
+            ),
             encoding="utf-8",
         )
         try:

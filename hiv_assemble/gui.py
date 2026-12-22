@@ -132,8 +132,9 @@ class App(tk.Tk):
         try:
             tools = detect_toolchain()
             self.runtime_var.set(
-                f"运行环境：FLASH {FLASH_VERSION}；fastp {FASTP_VERSION}（{tools.fastp_label}）；"
-                f"CAP3 {CAP3_VERSION}（{tools.cap3_label}）"
+                f"运行环境：{tools.host_arch or '未知'}；FLASH {tools.flash_version}；"
+                f"fastp {tools.fastp_version}（{tools.fastp_label}）；"
+                f"CAP3 {tools.cap3_version}（{tools.cap3_label}）"
             )
         except BatchError as exc:
             self.runtime_var.set(f"运行环境：{exc}")

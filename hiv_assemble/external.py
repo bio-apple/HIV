@@ -2,14 +2,17 @@ from __future__ import annotations
 
 import json
 import os
+import shlex
 import shutil
 import subprocess
 import tempfile
+import time
 from pathlib import Path
 
 from hiv_assemble.errors import CancelledError, SampleError
 from hiv_assemble.options import AnalysisOptions
-from hiv_assemble.runtime import Toolchain, needs_ascii_workdir
+from hiv_assemble.runtime import Toolchain, needs_ascii_workdir, to_guest_path
+from hiv_assemble.versions import TOOL_TIMEOUT_SECONDS
 
 
 def run_fastp(
@@ -88,9 +91,9 @@ def run_flash(
         "-o",
         "flash",
         "-d",
-        str(work_dir),
-        str(work_r1),
-        str(work_r2),
+        _native_path(work_dir),
+        _native_path(work_r1),
+        _native_path(work_r2),
     ]
     try:
         _run_logged(command, log_path, cancel_event, env=None)
@@ -148,34 +151,50 @@ def run_cap3(
             shutil.rmtree(cleanup, ignore_errors=True)
 
 
-def _run_logged(command, log_path: Path, cancel_event, env=None, cwd=None) -> None:
+def _run_logged(command, log_path: Path, cancel_event, env=None, cwd=None, timeout_seconds=TOOL_TIMEOUT_SECONDS) -> None:
     if cancel_event is not None and cancel_event.is_set():
         raise CancelledError("用户取消")
-    with log_path.open("w", encoding="utf-8", errors="replace") as log:
-        log.write(" ".join(command) + "\n\n")
+    stderr_path = log_path.with_name(log_path.stem + ".stderr.log")
+    with log_path.open("w", encoding="utf-8", errors="replace") as log, stderr_path.open(
+        "w", encoding="utf-8", errors="replace"
+    ) as err:
+        log.write("command: " + shlex.join(command) + "\n\n")
         log.flush()
+        err.write("command: " + shlex.join(command) + "\n\n")
+        err.flush()
         process = subprocess.Popen(
             command,
             stdout=log,
-            stderr=subprocess.STDOUT,
+            stderr=err,
             env=env,
             cwd=cwd,
         )
+        deadline = time.monotonic() + timeout_seconds
         while True:
             if cancel_event is not None and cancel_event.is_set():
-                process.terminate()
-                try:
-                    process.wait(timeout=5)
-                except subprocess.TimeoutExpired:
-                    process.kill()
+                _stop_process(process)
                 raise CancelledError("用户取消")
+            if time.monotonic() > deadline:
+                _stop_process(process)
+                raise SampleError(f"外部程序超过 {timeout_seconds} 秒仍未结束，已终止。详见 {log_path.name}")
             try:
                 code = process.wait(timeout=0.2)
                 break
             except subprocess.TimeoutExpired:
                 continue
+        log.write(f"\nexit_code: {code}\n")
+        err.write(f"\nexit_code: {code}\n")
     if code != 0:
-        raise SampleError(f"外部程序退出码 {code}，详见 {log_path.name}")
+        raise SampleError(f"外部程序退出码 {code}，详见 {log_path.name} 和 {stderr_path.name}")
+
+
+def _stop_process(process: subprocess.Popen) -> None:
+    process.terminate()
+    try:
+        process.wait(timeout=5)
+    except subprocess.TimeoutExpired:
+        process.kill()
+        process.wait(timeout=5)
 
 
 def _prepare_work_paths(r1: Path, r2: Path, sample_dir: Path):
@@ -208,7 +227,11 @@ def _tool_path(mode: str, path: Path) -> str:
         return _wsl_path(path)
     if mode == "cygwin":
         return _cygwin_path(path)
-    return str(path)
+    return _native_path(path)
+
+
+def _native_path(path: Path) -> str:
+    return str(path.resolve())
 
 
 def _fastp_cwd(toolchain: Toolchain) -> Path | None:
@@ -226,18 +249,14 @@ def _suffix(path: Path) -> str:
 
 
 def _wsl_path(path: Path) -> str:
-    resolved = path.resolve()
-    text = str(resolved)
+    resolved = str(path.resolve())
     if os.name == "nt":
-        drive, rest = text[0], text[2:].replace("\\", "/")
-        return f"/mnt/{drive.lower()}{rest}"
-    return text
+        return to_guest_path(resolved, "wsl")
+    return resolved
 
 
 def _cygwin_path(path: Path) -> str:
-    resolved = path.resolve()
-    text = str(resolved)
+    resolved = str(path.resolve())
     if os.name == "nt":
-        drive, rest = text[0], text[2:].replace("\\", "/")
-        return f"/cygdrive/{drive.lower()}{rest}"
-    return text
+        return to_guest_path(resolved, "cygwin")
+    return resolved

@@ -22,7 +22,7 @@ python3 -m hiv_assemble --input /path/to/fastq --output /path/to/out
 python3 -m hiv_assemble --input /path/to/fastq --output /path/to/out --flash-min-overlap 10 --flash-max-mismatch 0.25 --cap3-overlap 40 --cap3-identity 80 --max-unique 20000
 ```
 
-本机需要能找到 `flash`、`fastp` 和 `cap3`，或把它们放到 `tools/`。批次日志写在输出目录的 `batch.log`，同时输出到标准错误。
+本机需要能找到 `flash`、`fastp` 和 `cap3`，或把它们放到 `tools/`。启动时会检查这些程序是否存在、是否有运行权限，并读取它们的版本和架构。外部程序单次运行超过 4 小时会终止。每个工具日志会保存完整命令行，标准错误另存为同名 `.stderr.log`。WSL 和 Cygwin 只接收各自的 Linux 路径，不把 Windows 路径和 Linux 路径混用。批次日志写在输出目录的 `batch.log`，同时输出到标准错误。
 
 ## Windows 使用方式
 

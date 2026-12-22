@@ -1,8 +1,20 @@
+import os
+import stat
+import tempfile
 import unittest
 from pathlib import Path
 
-from hiv_assemble.errors import BatchError
-from hiv_assemble.runtime import choose_cap3, choose_fastp, needs_ascii_workdir
+from hiv_assemble.errors import BatchError, SampleError
+from hiv_assemble.external import _run_logged
+from hiv_assemble.runtime import (
+    binary_architecture,
+    choose_cap3,
+    choose_fastp,
+    ensure_local_tool,
+    host_architecture,
+    needs_ascii_workdir,
+    to_guest_path,
+)
 
 
 class RuntimeSelectionTests(unittest.TestCase):
@@ -44,6 +56,52 @@ class RuntimeSelectionTests(unittest.TestCase):
         with self.assertRaises(BatchError) as caught:
             choose_fastp("nt", None, None, None)
         self.assertIn("未找到 fastp", str(caught.exception))
+
+    def test_host_architecture_is_known(self):
+        self.assertIn(host_architecture(), {"x64", "arm64", "x86"})
+
+    def test_guest_paths_do_not_keep_windows_separators(self):
+        self.assertEqual(to_guest_path(r"C:\data\样本\R1.fastq", "wsl"), "/mnt/c/data/样本/R1.fastq")
+        self.assertEqual(to_guest_path(r"D:\out\reads.fasta", "cygwin"), "/cygdrive/d/out/reads.fasta")
+        self.assertNotIn("\\", to_guest_path(r"C:\data\R1.fastq", "wsl"))
+
+    def test_unc_path_is_rejected(self):
+        with self.assertRaises(BatchError):
+            to_guest_path(r"\\server\share\R1.fastq", "wsl")
+
+    def test_elf_architecture_is_read(self):
+        header = bytearray(64)
+        header[0:4] = b"\x7fELF"
+        header[18:20] = (62).to_bytes(2, "little")
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "tool"
+            path.write_bytes(header)
+            self.assertEqual(binary_architecture(path), "x64")
+
+    def test_missing_execute_permission_is_rejected(self):
+        if os.name == "nt":
+            self.skipTest("Windows 不使用执行位")
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "tool"
+            path.write_text("#!/bin/sh\n", encoding="ascii")
+            path.chmod(stat.S_IRUSR)
+            with self.assertRaises(BatchError) as caught:
+                ensure_local_tool(path, "FLASH")
+            self.assertIn("执行权限", str(caught.exception))
+
+    def test_external_timeout_is_reported(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            log_path = Path(tmp) / "tool.log"
+            with self.assertRaises(SampleError) as caught:
+                _run_logged(
+                    ["python3", "-c", "import time; time.sleep(5)"],
+                    log_path,
+                    None,
+                    timeout_seconds=1,
+                )
+            self.assertIn("超过 1 秒", str(caught.exception))
+            self.assertIn("command:", log_path.read_text(encoding="utf-8"))
+            self.assertTrue(log_path.with_name("tool.stderr.log").exists())
 
     def test_chinese_space_and_long_paths_need_ascii_workdir(self):
         self.assertTrue(needs_ascii_workdir([Path("/tmp/中文/reads.fastq")]))
