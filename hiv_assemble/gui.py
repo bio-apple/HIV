@@ -13,6 +13,7 @@ from hiv_assemble.options import AnalysisOptions
 from hiv_assemble.pipeline import run_batch
 from hiv_assemble.reads import validate_pair
 from hiv_assemble.runtime import detect_toolchain
+from hiv_assemble.primer_config import ensure_primer_config, load_primer_config, save_primer_config
 from hiv_assemble.settings import load_settings, save_settings
 from hiv_assemble.versions import (
     CAP3_IDENTITY,
@@ -64,6 +65,18 @@ class App(tk.Tk):
         self.cancel_event = threading.Event()
         self.worker: threading.Thread | None = None
         settings = load_settings()
+        self.primer_pairs: list[tuple[str, str]] = []
+        forward_primer = settings.get("forward_primer", "")
+        reverse_primer = settings.get("reverse_primer", "")
+        try:
+            ensure_primer_config()
+            self.primer_pairs = load_primer_config()
+            if self.primer_pairs:
+                forward_primer, reverse_primer = self.primer_pairs[0]
+            else:
+                forward_primer, reverse_primer = "", ""
+        except BatchError:
+            pass
 
         self.input_var = tk.StringVar(value=settings.get("input_dir", ""))
         self.output_var = tk.StringVar(value=settings.get("output_dir", ""))
@@ -72,8 +85,8 @@ class App(tk.Tk):
         self.flash_mismatch_var = tk.StringVar(value=str(settings.get("flash_max_mismatch", FLASH_MAX_MISMATCH)))
         self.cap3_overlap_var = tk.StringVar(value=str(settings.get("cap3_overlap", CAP3_OVERLAP)))
         self.cap3_identity_var = tk.StringVar(value=str(settings.get("cap3_identity", CAP3_IDENTITY)))
-        self.forward_primer_var = tk.StringVar(value=settings.get("forward_primer", ""))
-        self.reverse_primer_var = tk.StringVar(value=settings.get("reverse_primer", ""))
+        self.forward_primer_var = tk.StringVar(value=forward_primer)
+        self.reverse_primer_var = tk.StringVar(value=reverse_primer)
         self.runtime_var = tk.StringVar(value="运行环境：尚未检测")
         self.status_var = tk.StringVar(value="就绪")
         self.pair_summary_var = tk.StringVar(value="配对摘要：尚未扫描")
@@ -115,14 +128,20 @@ class App(tk.Tk):
         ttk.Label(advanced, text="CAP3 重叠一致性 -p").grid(row=1, column=2, sticky="w", padx=8)
         ttk.Entry(advanced, textvariable=self.cap3_identity_var, width=10).grid(row=1, column=3, sticky="w", padx=8)
         ttk.Label(advanced, text="正向引物").grid(row=2, column=0, sticky="w", padx=8, pady=4)
-        ttk.Entry(advanced, textvariable=self.forward_primer_var, width=28).grid(row=2, column=1, sticky="w", padx=8)
+        self.forward_primer_entry = ttk.Entry(advanced, textvariable=self.forward_primer_var, width=28)
+        self.forward_primer_entry.grid(row=2, column=1, sticky="w", padx=8)
         ttk.Label(advanced, text="反向引物").grid(row=2, column=2, sticky="w", padx=8)
-        ttk.Entry(advanced, textvariable=self.reverse_primer_var, width=28).grid(row=2, column=3, sticky="w", padx=8)
+        self.reverse_primer_entry = ttk.Entry(advanced, textvariable=self.reverse_primer_var, width=28)
+        self.reverse_primer_entry.grid(row=2, column=3, sticky="w", padx=8)
+        self.primer_hint_var = tk.StringVar(value=self._primer_hint())
         ttk.Label(
             advanced,
-            text="两条引物必须同时填写；都不填则跳过去引物。",
+            textvariable=self.primer_hint_var,
             wraplength=720,
         ).grid(row=3, column=0, columnspan=4, sticky="w", padx=8, pady=4)
+        if len(self.primer_pairs) > 1:
+            self.forward_primer_entry.configure(state="disabled")
+            self.reverse_primer_entry.configure(state="disabled")
 
         ttk.Label(frm, textvariable=self.pair_summary_var, wraplength=760).grid(
             row=5, column=0, columnspan=3, sticky="w", **pad
@@ -191,6 +210,7 @@ class App(tk.Tk):
                 cap3_identity=int(self.cap3_identity_var.get().strip()),
                 forward_primer=self.forward_primer_var.get(),
                 reverse_primer=self.reverse_primer_var.get(),
+                primer_pairs=list(self.primer_pairs) if len(self.primer_pairs) > 1 else [],
             )
             options.validate()
         except ValueError:
@@ -258,6 +278,8 @@ class App(tk.Tk):
                 manual_pairs=list(self.manual_pairs),
             )
             save_settings(input_dir, output_dir, options)
+            if len(options.primer_pairs) <= 1:
+                save_primer_config(options.primer_pairs)
             self.after(0, lambda: self._finish(summary, None))
         except BatchError as exc:
             self.after(0, lambda: self._finish("", str(exc)))
@@ -274,6 +296,15 @@ class App(tk.Tk):
         self.status_var.set("完成")
         self.summary.delete("1.0", "end")
         self.summary.insert("1.0", summary)
+
+    def _primer_hint(self) -> str:
+        if len(self.primer_pairs) > 1:
+            details = "；".join(
+                f"第{index}对 {forward} / {reverse}"
+                for index, (forward, reverse) in enumerate(self.primer_pairs, start=1)
+            )
+            return f"已从 primers.ini 读取 {len(self.primer_pairs)} 对引物。读段对匹配其中一对即保留。兼并碱基按 IUPAC 含义匹配。{details}"
+        return "两条引物必须同时填写；都不填则跳过去引物。可使用兼并碱基，例如 Y、R、K。多对引物请写在程序目录的 primers.ini 中。"
 
     def _cancel(self) -> None:
         self.cancel_event.set()

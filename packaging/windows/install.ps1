@@ -84,6 +84,13 @@ if (-not $ExeSrc) {
     exit 1
 }
 Copy-Item -Force $ExeSrc $InstallDir
+$PrimersSrc = Join-Path $Root "primers.ini"
+if (-not (Test-Path $PrimersSrc)) {
+    $PrimersSrc = Join-Path $PSScriptRoot "primers.ini"
+}
+if (Test-Path $PrimersSrc) {
+    Copy-Item -Force $PrimersSrc (Join-Path $InstallDir "primers.ini")
+}
 
 $ToolsSrc = Join-Path $PSScriptRoot "tools"
 if (-not (Test-Path $ToolsSrc)) {

@@ -167,15 +167,18 @@ def _run_sample(sample, sample_dir, options, tools, progress, cancel_event, inde
             clean_r1,
             clean_r2,
             sample_dir,
-            options.forward_primer,
-            options.reverse_primer,
+            options.primer_pairs,
             cancel_event,
+        )
+        pair_lines = "".join(
+            f"pair{index} forward {forward} reverse {reverse}\n"
+            for index, (forward, reverse) in enumerate(options.primer_pairs, start=1)
         )
         (sample_dir / "primer.log").write_text(
             (
                 f"tool cutadapt\n"
-                f"forward {options.forward_primer}\n"
-                f"reverse {options.reverse_primer}\n"
+                f"pairs {len(options.primer_pairs)}\n"
+                f"{pair_lines}"
                 f"kept_pairs {kept}\n"
                 f"dropped_pairs {dropped}\n"
             ),

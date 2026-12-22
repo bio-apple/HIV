@@ -40,5 +40,6 @@ def save_settings(input_dir: str, output_dir: str, options) -> None:
         "cap3_identity": options.cap3_identity,
         "forward_primer": options.forward_primer,
         "reverse_primer": options.reverse_primer,
+        "primer_pairs": [{"forward": forward, "reverse": reverse} for forward, reverse in options.primer_pairs],
     }
     settings_path().write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")

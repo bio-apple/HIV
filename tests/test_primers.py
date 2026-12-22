@@ -38,6 +38,9 @@ class PrimerTests(unittest.TestCase):
     def test_reverse_complement_supports_iupac(self):
         self.assertEqual(reverse_complement_primer("ACGTRY"), "RYACGT")
 
+    def test_validate_accepts_degenerate_primers(self):
+        self.assertEqual(validate_primers("ACGTACGTAY", "TGCATGCAKR"), ("ACGTACGTAY", "TGCATGCAKR"))
+
     @unittest.skipUnless(CUTADAPT.exists(), "local cutadapt is required")
     def test_cutadapt_trims_primers_and_drops_untrimmed_pairs(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -59,7 +62,7 @@ class PrimerTests(unittest.TestCase):
                 cutadapt_command=[str(CUTADAPT)],
             )
             out1, out2, kept, dropped = run_cutadapt(
-                tools, "S1", r1, r2, folder, FORWARD, REVERSE, None
+                tools, "S1", r1, r2, folder, [(FORWARD, REVERSE)], None
             )
             self.assertEqual((kept, dropped), (1, 1))
             self.assertTrue(out2.exists())
@@ -70,6 +73,105 @@ class PrimerTests(unittest.TestCase):
             self.assertIn(INSERT, text)
             report = json.loads((folder / "S1.cutadapt.json").read_text(encoding="utf-8"))
             self.assertEqual(report["read_counts"]["output"], 1)
+
+    @unittest.skipUnless(CUTADAPT.exists(), "local cutadapt is required")
+    def test_cutadapt_keeps_pairs_matching_any_primer_pair(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            folder = Path(tmp)
+            r1 = folder / "in_R1.fastq.gz"
+            r2 = folder / "in_R2.fastq.gz"
+            forward2 = "ACGTACGTAC"
+            reverse2 = "TGCATGCATG"
+            write_fastq(
+                r1,
+                [
+                    ("@pair1/1", FORWARD + INSERT),
+                    ("@pair2/1", forward2 + INSERT),
+                    ("@drop/1", INSERT + "GG"),
+                ],
+            )
+            write_fastq(
+                r2,
+                [
+                    ("@pair1/2", REVERSE + _revcomp(INSERT)),
+                    ("@pair2/2", reverse2 + _revcomp(INSERT)),
+                    ("@drop/2", REVERSE + _revcomp(INSERT)),
+                ],
+            )
+            tools = Toolchain(
+                flash=Path("flash"),
+                cap3_mode="local",
+                cap3_label="fake",
+                cap3_command=["cap3"],
+                fastp_mode="local",
+                fastp_label="fake",
+                fastp_command=["fastp"],
+                cutadapt_command=[str(CUTADAPT)],
+            )
+            out1, _out2, kept, dropped = run_cutadapt(
+                tools,
+                "S1",
+                r1,
+                r2,
+                folder,
+                [(FORWARD, REVERSE), (forward2, reverse2)],
+                None,
+            )
+            self.assertEqual((kept, dropped), (2, 1))
+            with gzip.open(out1, "rt", encoding="ascii") as handle:
+                text = handle.read()
+            self.assertIn("@pair1/1", text)
+            self.assertIn("@pair2/1", text)
+            self.assertNotIn("@drop/1", text)
+            report = json.loads((folder / "S1.cutadapt.json").read_text(encoding="utf-8"))
+            self.assertEqual(report["read_counts"]["output"], 2)
+            self.assertEqual(len(report["primer_pairs"]), 2)
+
+    @unittest.skipUnless(CUTADAPT.exists(), "local cutadapt is required")
+    def test_cutadapt_matches_degenerate_primers(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            folder = Path(tmp)
+            r1 = folder / "in_R1.fastq.gz"
+            r2 = folder / "in_R2.fastq.gz"
+            forward = "ACGTACGTAY"
+            reverse = "TGCATGCAKR"
+            write_fastq(
+                r1,
+                [
+                    ("@keepC/1", "ACGTACGTAC" + INSERT),
+                    ("@keepT/1", "ACGTACGTAT" + INSERT),
+                    ("@drop/1", INSERT + "GG"),
+                ],
+            )
+            write_fastq(
+                r2,
+                [
+                    ("@keepC/2", "TGCATGCAGA" + _revcomp(INSERT)),
+                    ("@keepT/2", "TGCATGCATG" + _revcomp(INSERT)),
+                    ("@drop/2", "TGCATGCAGA" + _revcomp(INSERT)),
+                ],
+            )
+            tools = Toolchain(
+                flash=Path("flash"),
+                cap3_mode="local",
+                cap3_label="fake",
+                cap3_command=["cap3"],
+                fastp_mode="local",
+                fastp_label="fake",
+                fastp_command=["fastp"],
+                cutadapt_command=[str(CUTADAPT)],
+            )
+            out1, _out2, kept, dropped = run_cutadapt(
+                tools, "S1", r1, r2, folder, [(forward, reverse)], None
+            )
+            self.assertEqual((kept, dropped), (2, 1))
+            with gzip.open(out1, "rt", encoding="ascii") as handle:
+                text = handle.read()
+            self.assertIn("@keepC/1", text)
+            self.assertIn("@keepT/1", text)
+            self.assertNotIn("@drop/1", text)
+            self.assertIn(INSERT, text)
+            self.assertNotIn(forward, text)
 
 
 if __name__ == "__main__":

@@ -22,6 +22,7 @@ New-Item -ItemType Directory -Force -Path $Portable | Out-Null
 Copy-Item -Force $Exe $Portable
 Copy-Item -Recurse -Force $Tools (Join-Path $Portable "tools")
 Copy-Item -Force (Join-Path $Root "README.md") (Join-Path $Portable "README.md")
+Copy-Item -Force (Join-Path $Root "primers.ini") (Join-Path $Portable "primers.ini")
 
 $Zip = Join-Path $Dist "HIVAmpliconAssemble-portable.zip"
 if (Test-Path $Zip) {

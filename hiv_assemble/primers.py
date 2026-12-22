@@ -49,5 +49,17 @@ def validate_primers(forward: str, reverse: str) -> tuple[str, str]:
     return left, right
 
 
+def validate_primer_pairs(pairs: list[tuple[str, str]]) -> list[tuple[str, str]]:
+    validated: list[tuple[str, str]] = []
+    for index, (forward, reverse) in enumerate(pairs, start=1):
+        left, right = validate_primers(forward, reverse)
+        if not left and not right:
+            continue
+        if not left or not right:
+            raise BatchError(f"第 {index} 对引物需要同时提供正向引物和反向引物")
+        validated.append((left, right))
+    return validated
+
+
 def reverse_complement_primer(primer: str) -> str:
     return primer.translate(IUPAC_COMPLEMENT)[::-1]

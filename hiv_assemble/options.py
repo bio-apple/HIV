@@ -1,9 +1,9 @@
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 from hiv_assemble.errors import BatchError
-from hiv_assemble.primers import primers_enabled, validate_primers
+from hiv_assemble.primers import validate_primer_pairs, validate_primers
 from hiv_assemble.versions import (
     CAP3_IDENTITY,
     CAP3_OVERLAP,
@@ -24,6 +24,7 @@ class AnalysisOptions:
     header_sample_size: int = 10000
     forward_primer: str = ""
     reverse_primer: str = ""
+    primer_pairs: list[tuple[str, str]] = field(default_factory=list)
 
     def validate(self) -> None:
         if self.max_unique < 1:
@@ -40,7 +41,16 @@ class AnalysisOptions:
             raise BatchError("标题校验模式必须是 strict、sampled 或 basic")
         if self.header_sample_size < 1:
             raise BatchError("标题抽查条数必须大于 0")
-        self.forward_primer, self.reverse_primer = validate_primers(self.forward_primer, self.reverse_primer)
+        if self.primer_pairs:
+            self.primer_pairs = validate_primer_pairs(self.primer_pairs)
+        else:
+            self.forward_primer, self.reverse_primer = validate_primers(self.forward_primer, self.reverse_primer)
+            if self.forward_primer and self.reverse_primer:
+                self.primer_pairs = [(self.forward_primer, self.reverse_primer)]
+        if self.primer_pairs:
+            self.forward_primer, self.reverse_primer = self.primer_pairs[0]
+        else:
+            self.forward_primer, self.reverse_primer = "", ""
 
     def trim_primers(self) -> bool:
-        return primers_enabled(self.forward_primer, self.reverse_primer)
+        return bool(self.primer_pairs)

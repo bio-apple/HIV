@@ -7,6 +7,7 @@ from pathlib import Path
 from hiv_assemble.errors import BatchError
 from hiv_assemble.options import AnalysisOptions
 from hiv_assemble.pipeline import run_batch
+from hiv_assemble.primer_config import ensure_primer_config, load_primer_config
 from hiv_assemble.versions import (
     CAP3_IDENTITY,
     CAP3_OVERLAP,
@@ -39,8 +40,9 @@ def build_parser() -> argparse.ArgumentParser:
         default=[],
         help="手动配对，格式为 样本名,R1路径,R2路径，可重复",
     )
-    parser.add_argument("--forward-primer", default="", help="正向引物。与反向引物一起提供时，在 fastp 之后切除")
-    parser.add_argument("--reverse-primer", default="", help="反向引物。与正向引物一起提供时，在 fastp 之后切除")
+    parser.add_argument("--forward-primer", default=None, help="正向引物。与反向引物一起提供时，在 fastp 之后切除")
+    parser.add_argument("--reverse-primer", default=None, help="反向引物。与正向引物一起提供时，在 fastp 之后切除")
+    parser.add_argument("--primers-config", default="", help="引物配置文件。默认使用程序目录中的 primers.ini")
     parser.add_argument("--gui", action="store_true", help="打开图形界面")
     return parser
 
@@ -55,6 +57,22 @@ def main(argv: list[str] | None = None) -> int:
         return 0
     if not args.input or not args.output:
         parser.error("命令行模式需要同时提供 --input 和 --output")
+    config_path = Path(args.primers_config) if args.primers_config else None
+    try:
+        if config_path is None:
+            ensure_primer_config()
+        config_pairs = load_primer_config(config_path)
+    except BatchError as exc:
+        print(str(exc), file=sys.stderr)
+        return 2
+    if args.forward_primer is None and args.reverse_primer is None:
+        primer_pairs = config_pairs
+        forward_primer = config_pairs[0][0] if config_pairs else ""
+        reverse_primer = config_pairs[0][1] if config_pairs else ""
+    else:
+        forward_primer = args.forward_primer or ""
+        reverse_primer = args.reverse_primer or ""
+        primer_pairs = []
     options = AnalysisOptions(
         max_unique=args.max_unique,
         flash_min_overlap=args.flash_min_overlap,
@@ -63,8 +81,9 @@ def main(argv: list[str] | None = None) -> int:
         cap3_identity=args.cap3_identity,
         header_validation=args.header_validation,
         header_sample_size=args.header_sample_size,
-        forward_primer=args.forward_primer,
-        reverse_primer=args.reverse_primer,
+        forward_primer=forward_primer,
+        reverse_primer=reverse_primer,
+        primer_pairs=primer_pairs,
     )
     manual_pairs = []
     for item in args.manual_pair:
