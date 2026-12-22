@@ -1,0 +1,87 @@
+from __future__ import annotations
+
+import json
+import shutil
+from pathlib import Path
+
+from hiv_assemble.errors import SampleError
+from hiv_assemble.runtime import (
+    Toolchain,
+    copy_if_needed,
+    prepare_work_paths,
+    run_logged,
+    tool_path,
+)
+
+
+def run_fastp(
+    toolchain: Toolchain,
+    sample_name: str,
+    r1: Path,
+    r2: Path,
+    sample_dir: Path,
+    cancel_event,
+) -> tuple[Path, Path, int, int]:
+    clean_r1 = sample_dir / f"{sample_name}.clean_R1.fastq.gz"
+    clean_r2 = sample_dir / f"{sample_name}.clean_R2.fastq.gz"
+    html = sample_dir / f"{sample_name}.fastp.html"
+    report = sample_dir / f"{sample_name}.fastp.json"
+    work_r1, work_r2, work_dir, cleanup = prepare_work_paths(r1, r2, sample_dir)
+    out1 = work_dir / clean_r1.name
+    out2 = work_dir / clean_r2.name
+    out_html = work_dir / html.name
+    out_json = work_dir / report.name
+    command = toolchain.fastp_command + [
+        "-i",
+        tool_path(toolchain.fastp_mode, work_r1),
+        "-I",
+        tool_path(toolchain.fastp_mode, work_r2),
+        "-o",
+        tool_path(toolchain.fastp_mode, out1),
+        "-O",
+        tool_path(toolchain.fastp_mode, out2),
+        "-h",
+        tool_path(toolchain.fastp_mode, out_html),
+        "-j",
+        tool_path(toolchain.fastp_mode, out_json),
+        "-q",
+        "20",
+        "--cut_tail_mean_quality",
+        "20",
+        "--cut_window_size",
+        "1",
+        "--cut_front",
+        "--cut_tail",
+        "--length_required",
+        "75",
+    ]
+    try:
+        run_logged(command, sample_dir / "fastp.log", cancel_event, env=None, cwd=_fastp_cwd(toolchain))
+        copy_if_needed(out1, clean_r1)
+        copy_if_needed(out2, clean_r2)
+        copy_if_needed(out_html, html)
+        copy_if_needed(out_json, report)
+    finally:
+        if cleanup is not None:
+            shutil.rmtree(cleanup, ignore_errors=True)
+    if not clean_r1.exists() or not clean_r2.exists() or not report.exists():
+        raise SampleError("fastp 未生成清洁读段或 JSON 报告")
+    before, after = read_fastp_counts(report)
+    return clean_r1, clean_r2, before, after
+
+
+def read_fastp_counts(path: Path) -> tuple[int, int]:
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+        summary = data["summary"]
+        before = int(summary["before_filtering"]["total_reads"])
+        after = int(summary["after_filtering"]["total_reads"])
+    except (OSError, KeyError, TypeError, ValueError, json.JSONDecodeError) as exc:
+        raise SampleError(f"无法读取 fastp JSON 报告: {path.name}") from exc
+    return before, after
+
+
+def _fastp_cwd(toolchain: Toolchain) -> Path | None:
+    if toolchain.fastp_mode == "windows" and toolchain.fastp_command:
+        return Path(toolchain.fastp_command[0]).parent
+    return None

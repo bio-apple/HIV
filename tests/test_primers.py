@@ -5,7 +5,7 @@ import unittest
 from pathlib import Path
 
 from hiv_assemble.errors import BatchError
-from hiv_assemble.external import run_cutadapt
+from hiv_assemble.cutadapt import run_cutadapt
 from hiv_assemble.options import AnalysisOptions
 from hiv_assemble.primers import reverse_complement_primer, validate_primers
 from hiv_assemble.runtime import Toolchain

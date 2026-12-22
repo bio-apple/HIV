@@ -2,18 +2,22 @@ from __future__ import annotations
 
 import os
 import platform
+import shlex
 import shutil
 import subprocess
 import sys
+import tempfile
+import time
 from dataclasses import dataclass
 from pathlib import Path
 
-from hiv_assemble.errors import BatchError
+from hiv_assemble.errors import BatchError, CancelledError, SampleError
 from hiv_assemble.versions import (
     CAP3_VERSION,
     CUTADAPT_VERSION,
     FASTP_VERSION,
     FLASH_VERSION,
+    TOOL_TIMEOUT_SECONDS,
     VERSION_PROBE_SECONDS,
 )
 
@@ -345,3 +349,108 @@ def _detect_cygwin_cap3() -> tuple[Path, Path] | None:
     if cap3.exists() and dll.exists():
         return cap3, cap3.parent
     return None
+
+
+def run_logged(command, log_path: Path, cancel_event, env=None, cwd=None, timeout_seconds=TOOL_TIMEOUT_SECONDS) -> None:
+    if cancel_event is not None and cancel_event.is_set():
+        raise CancelledError("用户取消")
+    stderr_path = log_path.with_name(log_path.stem + ".stderr.log")
+    with log_path.open("w", encoding="utf-8", errors="replace") as log, stderr_path.open(
+        "w", encoding="utf-8", errors="replace"
+    ) as err:
+        log.write("command: " + shlex.join(command) + "\n\n")
+        log.flush()
+        err.write("command: " + shlex.join(command) + "\n\n")
+        err.flush()
+        process = subprocess.Popen(
+            command,
+            stdout=log,
+            stderr=err,
+            env=env,
+            cwd=cwd,
+        )
+        deadline = time.monotonic() + timeout_seconds
+        while True:
+            if cancel_event is not None and cancel_event.is_set():
+                _stop_process(process)
+                raise CancelledError("用户取消")
+            if time.monotonic() > deadline:
+                _stop_process(process)
+                raise SampleError(f"外部程序超过 {timeout_seconds} 秒仍未结束，已终止。详见 {log_path.name}")
+            try:
+                code = process.wait(timeout=0.2)
+                break
+            except subprocess.TimeoutExpired:
+                continue
+        log.write(f"\nexit_code: {code}\n")
+        err.write(f"\nexit_code: {code}\n")
+    if code != 0:
+        raise SampleError(f"外部程序退出码 {code}，详见 {log_path.name} 和 {stderr_path.name}")
+
+
+def _stop_process(process: subprocess.Popen) -> None:
+    process.terminate()
+    try:
+        process.wait(timeout=5)
+    except subprocess.TimeoutExpired:
+        process.kill()
+        process.wait(timeout=5)
+
+
+def prepare_work_paths(r1: Path, r2: Path, sample_dir: Path):
+    if not needs_ascii_workdir([r1, r2, sample_dir]):
+        return r1, r2, sample_dir, None
+    temp_dir = Path(tempfile.mkdtemp(prefix="hivasm_"))
+    work_r1 = temp_dir / ("R1" + _suffix(r1))
+    work_r2 = temp_dir / ("R2" + _suffix(r2))
+    shutil.copy2(r1, work_r1)
+    shutil.copy2(r2, work_r2)
+    return work_r1, work_r2, temp_dir, temp_dir
+
+
+def prepare_single_path(path: Path, sample_dir: Path):
+    if not needs_ascii_workdir([path, sample_dir]):
+        return path, sample_dir, None
+    temp_dir = Path(tempfile.mkdtemp(prefix="hivasm_"))
+    work_path = temp_dir / "reads.fasta"
+    shutil.copy2(path, work_path)
+    return work_path, temp_dir, temp_dir
+
+
+def copy_if_needed(source: Path, target: Path) -> None:
+    if source.resolve() != target.resolve() and source.exists():
+        shutil.copy2(source, target)
+
+
+def tool_path(mode: str, path: Path) -> str:
+    if mode == "wsl":
+        return _wsl_path(path)
+    if mode == "cygwin":
+        return _cygwin_path(path)
+    return native_path(path)
+
+
+def native_path(path: Path) -> str:
+    return str(path.resolve())
+
+
+def _suffix(path: Path) -> str:
+    name = path.name.lower()
+    for ext in (".fastq.gz", ".fq.gz", ".fastq", ".fq"):
+        if name.endswith(ext):
+            return path.name[-len(ext) :]
+    return path.suffix
+
+
+def _wsl_path(path: Path) -> str:
+    resolved = str(path.resolve())
+    if os.name == "nt":
+        return to_guest_path(resolved, "wsl")
+    return resolved
+
+
+def _cygwin_path(path: Path) -> str:
+    resolved = str(path.resolve())
+    if os.name == "nt":
+        return to_guest_path(resolved, "cygwin")
+    return resolved

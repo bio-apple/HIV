@@ -3,8 +3,12 @@ from __future__ import annotations
 import shutil
 from pathlib import Path
 
+from hiv_assemble.cap3 import run_cap3
+from hiv_assemble.cd_hit_est import run_cdhit_est
+from hiv_assemble.cutadapt import run_cutadapt
 from hiv_assemble.errors import BatchError, CancelledError, SampleError
-from hiv_assemble.external import run_cap3, run_cdhit_est, run_cutadapt, run_fastp, run_flash
+from hiv_assemble.fastp import run_fastp
+from hiv_assemble.flash import run_flash
 from hiv_assemble.fastq.manifest import write_sample_manifest
 from hiv_assemble.fastq.pairing import apply_manual_pair, scan_fastq_folder
 from hiv_assemble.logging_setup import configure_batch_logging

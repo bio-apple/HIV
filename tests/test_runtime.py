@@ -5,7 +5,7 @@ import unittest
 from pathlib import Path
 
 from hiv_assemble.errors import BatchError, SampleError
-from hiv_assemble.external import _run_logged
+from hiv_assemble.runtime import run_logged
 from hiv_assemble.runtime import (
     binary_architecture,
     choose_cap3,
@@ -93,7 +93,7 @@ class RuntimeSelectionTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             log_path = Path(tmp) / "tool.log"
             with self.assertRaises(SampleError) as caught:
-                _run_logged(
+                run_logged(
                     ["python3", "-c", "import time; time.sleep(5)"],
                     log_path,
                     None,

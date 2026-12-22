@@ -66,7 +66,7 @@ class PipelineTests(unittest.TestCase):
 
             summary = run_batch(inp, out, toolchain=self.toolchain())
             self.assertTrue((out / "B_ok" / "B_ok.contigs.fasta").exists())
-            self.assertTrue((out / "B_ok" / "cdhit.fasta").exists())
+            self.assertTrue((out / "B_ok" / "cd-hit-est.fasta").exists())
             self.assertFalse((out / "B_ok" / "derep.fasta").exists())
             self.assertTrue((out / "B_ok" / "B_ok.clean_R1.fastq.gz").exists())
             self.assertTrue((out / "B_ok" / "B_ok.fastp.json").exists())
