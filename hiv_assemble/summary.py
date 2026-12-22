@@ -4,7 +4,7 @@ from pathlib import Path
 
 
 def write_batch_summary(path: Path, rows: list[dict], unpaired: list[str], conflicts: list[str]) -> str:
-    lines = ["HIV 扩增子组装批次清单", ""]
+    lines = ["HIV 扩增子分析批次清单", ""]
     groups = (
         ("成功", "success"),
         ("失败", "failed"),

@@ -3,7 +3,6 @@ from __future__ import annotations
 import shutil
 from pathlib import Path
 
-from hiv_assemble.cap3 import run_cap3
 from hiv_assemble.cd_hit_est import run_cdhit_est
 from hiv_assemble.cutadapt import run_cutadapt
 from hiv_assemble.errors import BatchError, CancelledError, SampleError
@@ -63,15 +62,13 @@ def run_batch(
     runtime = _runtime_text(tools)
     logger.info("开始批次。系统架构：%s", tools.host_arch or "未知")
     logger.info(
-        "工具版本：FLASH %s（%s）；fastp %s（%s）；cutadapt %s；cd-hit-est %s；CAP3 %s（%s）",
+        "工具版本：FLASH %s（%s）；fastp %s（%s）；cutadapt %s；cd-hit-est %s",
         tools.flash_version,
         tools.flash_arch or "未知",
         tools.fastp_version,
         tools.fastp_label,
         tools.cutadapt_version or "未记录",
         tools.cdhit_version or "未记录",
-        tools.cap3_version,
-        tools.cap3_label,
     )
     rows = [{"sample": sample.name, "status": "pending", "reason": ""} for sample in scan.samples]
 
@@ -98,7 +95,6 @@ def run_batch(
                 f"fastp {tools.fastp_version} ({tools.fastp_label}, {tools.fastp_arch or '未知'})\n"
                 f"cutadapt {tools.cutadapt_version or '未记录'} ({tools.cutadapt_label or '未记录'})\n"
                 f"cd-hit-est {tools.cdhit_version or '未记录'} ({tools.cdhit_label or '未记录'})\n"
-                f"CAP3 {tools.cap3_version} ({tools.cap3_label}, {tools.cap3_arch or '未知'})\n"
             ),
             encoding="utf-8",
         )
@@ -221,13 +217,7 @@ def _run_sample(sample, sample_dir, options, tools, progress, cancel_event, inde
         raise SampleError(
             f"去冗余后序列条数为 {len(records)}，超过上限 {options.max_unique}"
         )
-
-    _report(progress, sample.name, "CAP3 组装", index, total, runtime)
-    cap3_contigs = run_cap3(tools, unique_fasta, sample_dir, cancel_event, options)
-    records = read_fasta_records(cap3_contigs)
-    if not records:
-        raise SampleError("CAP3 没有产出 contig")
-    write_fasta(sample_dir / f"{sample.name}.contigs.fasta", records)
+    write_fasta(sample_dir / f"{sample.name}.fasta", records)
     return f"过滤前读段 {before}，过滤后读段 {after}{primer_note}"
 
 
@@ -262,7 +252,7 @@ def _sample_inputs(sample: SamplePair, sample_dir: Path) -> tuple[Path, Path]:
 
 
 def _runtime_text(tools: Toolchain) -> str:
-    return f"FLASH {tools.flash}；fastp {tools.fastp_label}；CAP3 {tools.cap3_label}"
+    return f"FLASH {tools.flash}；fastp {tools.fastp_label}；cd-hit-est {tools.cdhit_label}"
 
 
 def _mark_remaining_cancelled(rows: list[dict], start: int) -> None:

@@ -8,7 +8,6 @@ from hiv_assemble.errors import BatchError, SampleError
 from hiv_assemble.runtime import run_logged
 from hiv_assemble.runtime import (
     binary_architecture,
-    choose_cap3,
     choose_fastp,
     ensure_local_tool,
     host_architecture,
@@ -18,33 +17,16 @@ from hiv_assemble.runtime import (
 
 
 class RuntimeSelectionTests(unittest.TestCase):
-    def test_no_wsl_falls_back_to_cygwin(self):
-        mode, label, command, cygwin_bin = choose_cap3(
+    def test_wsl_preferred_for_fastp(self):
+        mode, label, command = choose_fastp(
             "nt",
-            None,
-            (Path("C:/app/tools/cygwin/bin/cap3.exe"), Path("C:/app/tools/cygwin/bin")),
-            None,
-        )
-        self.assertEqual(mode, "cygwin")
-        self.assertIn("Cygwin", label)
-        self.assertTrue(command[0].endswith("cap3.exe"))
-        self.assertEqual(cygwin_bin, Path("C:/app/tools/cygwin/bin"))
-
-    def test_wsl_preferred_over_cygwin(self):
-        mode, label, command, _ = choose_cap3(
-            "nt",
-            ["wsl", "-d", "Ubuntu-24.04", "--", "/opt/hiv-amplicon/cap3"],
-            (Path("cap3.exe"), Path("bin")),
+            ["wsl", "-d", "Ubuntu-24.04", "--", "/opt/hiv-amplicon/fastp"],
+            Path("C:/app/tools/fastp/fastp.exe"),
             None,
         )
         self.assertEqual(mode, "wsl")
         self.assertIn("WSL", label)
         self.assertEqual(command[0], "wsl")
-
-    def test_missing_cap3_is_clear_error(self):
-        with self.assertRaises(BatchError) as caught:
-            choose_cap3("nt", None, None, None)
-        self.assertIn("未找到可用的 CAP3", str(caught.exception))
 
     def test_no_wsl_uses_windows_fastp(self):
         mode, label, command = choose_fastp("nt", None, Path("C:/app/tools/fastp/fastp.exe"), None)
@@ -62,7 +44,6 @@ class RuntimeSelectionTests(unittest.TestCase):
 
     def test_guest_paths_do_not_keep_windows_separators(self):
         self.assertEqual(to_guest_path(r"C:\data\样本\R1.fastq", "wsl"), "/mnt/c/data/样本/R1.fastq")
-        self.assertEqual(to_guest_path(r"D:\out\reads.fasta", "cygwin"), "/cygdrive/d/out/reads.fasta")
         self.assertNotIn("\\", to_guest_path(r"C:\data\R1.fastq", "wsl"))
 
     def test_unc_path_is_rejected(self):

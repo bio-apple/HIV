@@ -36,8 +36,6 @@ def save_settings(input_dir: str, output_dir: str, options) -> None:
         "max_unique": options.max_unique,
         "flash_min_overlap": options.flash_min_overlap,
         "flash_max_mismatch": options.flash_max_mismatch,
-        "cap3_overlap": options.cap3_overlap,
-        "cap3_identity": options.cap3_identity,
         "forward_primer": options.forward_primer,
         "reverse_primer": options.reverse_primer,
         "primer_pairs": [{"forward": forward, "reverse": reverse} for forward, reverse in options.primer_pairs],

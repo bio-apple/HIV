@@ -17,9 +17,6 @@ def _revcomp(sequence: str) -> str:
 def _toolchain() -> Toolchain:
     return Toolchain(
         flash=Path("flash"),
-        cap3_mode="local",
-        cap3_label="fake",
-        cap3_command=["cap3"],
         fastp_mode="local",
         fastp_label="fake",
         fastp_command=["fastp"],

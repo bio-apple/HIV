@@ -56,7 +56,7 @@ function Deploy-LinuxTool([string]$Distro, [string]$Source, [string]$Target) {
         Write-Info "已部署 $Target"
     } catch {
         Write-Info "部署 $Target 失败：$($_.Exception.Message)"
-        Write-Info "程序仍可使用 Cygwin 版 CAP3 和 Windows 版 fastp.exe 继续运行。"
+        Write-Info "程序仍可使用 Windows 版 fastp.exe 继续运行。"
     }
 }
 
@@ -97,7 +97,7 @@ if (-not (Test-Path $ToolsSrc)) {
     $ToolsSrc = Join-Path $Root "tools"
 }
 if (-not (Test-Path $ToolsSrc)) {
-    Write-Info "未找到 tools 目录。请确认 FLASH、CAP3 和 fastp 已按 tools\README.md 放好。"
+    Write-Info "未找到 tools 目录。请确认 FLASH、fastp、cutadapt 和 cd-hit-est 已按 tools\README.md 放好。"
     exit 1
 }
 Copy-Item -Recurse -Force $ToolsSrc (Join-Path $InstallDir "tools")
@@ -123,20 +123,19 @@ if (-not $wslReady) {
     if ($answer -match "^[Yy]") {
         try {
             Start-Process powershell -Verb RunAs -ArgumentList "-NoProfile -Command wsl --install -d Ubuntu-24.04 --no-launch" -Wait
-            Write-Info "如果系统要求重启，请重启后再次运行本安装程序，以便部署 Linux 版 CAP3 和 fastp。"
-            Write-Info "在此之前，程序会使用 Cygwin 版 CAP3 和 Windows 版 fastp.exe。"
+            Write-Info "如果系统要求重启，请重启后再次运行本安装程序，以便部署 Linux 版 fastp。"
+            Write-Info "在此之前，程序会使用 Windows 版 fastp.exe。"
         } catch {
             Write-Info "启用 WSL 失败：$($_.Exception.Message)"
             Write-Info "你可以稍后以管理员身份运行：wsl --install -d Ubuntu-24.04"
-            Write-Info "当前将继续使用 Cygwin 版 CAP3 和 Windows 版 fastp.exe。"
+            Write-Info "当前将继续使用 Windows 版 fastp.exe。"
         }
     } else {
-        Write-Info "已跳过 WSL。程序将使用 Cygwin 版 CAP3 和 Windows 版 fastp.exe。"
+        Write-Info "已跳过 WSL。程序将使用 Windows 版 fastp.exe。"
     }
 }
 
 if ($wslReady -and $ubuntu) {
-    Deploy-LinuxTool $ubuntu (Join-Path $InstallDir "tools\linux\cap3") "/opt/hiv-amplicon/cap3"
     Deploy-LinuxTool $ubuntu (Join-Path $InstallDir "tools\linux\fastp") "/opt/hiv-amplicon/fastp"
 }
 
