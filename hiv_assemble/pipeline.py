@@ -3,7 +3,7 @@ from __future__ import annotations
 import shutil
 from pathlib import Path
 
-from hiv_assemble.derep import parse_cdhit_clusters, records_from_clusters
+from hiv_assemble.cdhit import parse_cdhit_clusters, records_from_clusters
 from hiv_assemble.errors import BatchError, CancelledError, SampleError
 from hiv_assemble.external import run_cap3, run_cdhit_est, run_cutadapt, run_fastp, run_flash
 from hiv_assemble.fastq.manifest import write_sample_manifest

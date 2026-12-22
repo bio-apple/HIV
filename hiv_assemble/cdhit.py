@@ -1,43 +1,7 @@
 from __future__ import annotations
 
-from collections import Counter
-
 from hiv_assemble.errors import SampleError
-from hiv_assemble.reads import representative_sequence, validate_sequence, write_fasta
-
-
-def dereplicate(sequences: list[str], max_unique: int) -> list[tuple[str, str]]:
-    records = build_derep_records(sequences)
-    if len(records) > max_unique:
-        raise SampleError(
-            f"去冗余后序列条数为 {len(records)}，超过上限 {max_unique}"
-        )
-    return records
-
-
-def build_derep_records(sequences: list[str]) -> list[tuple[str, str]]:
-    counts: Counter[str] = Counter()
-    for sequence in sequences:
-        counts[representative_sequence(validate_sequence(sequence))] += 1
-
-    if not counts:
-        raise SampleError("FLASH 没有合并出任何读段")
-
-    ordered = sorted(counts.items(), key=lambda item: (-item[1], item[0]))
-    records = []
-    for index, (sequence, count) in enumerate(ordered, start=1):
-        records.append((f"seq{index}_{count}_{len(sequence)}", sequence))
-    return records
-
-
-def write_derep_fasta(path, sequences: list[str], max_unique: int) -> int:
-    records = build_derep_records(sequences)
-    write_fasta(path, records)
-    if len(records) > max_unique:
-        raise SampleError(
-            f"去冗余后序列条数为 {len(records)}，超过上限 {max_unique}"
-        )
-    return len(records)
+from hiv_assemble.reads import validate_sequence
 
 
 def records_from_clusters(sequences_by_id: dict[str, str], clusters: list[list[str]]) -> list[tuple[str, str]]:

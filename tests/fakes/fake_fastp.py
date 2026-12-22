@@ -29,7 +29,7 @@ def main() -> int:
     index = 0
     while index < len(args):
         key = args[index]
-        if key in {"--cut_front", "--cut_tail", "--dedup"}:
+        if key in {"--cut_front", "--cut_tail"}:
             values[key] = True
             index += 1
             continue

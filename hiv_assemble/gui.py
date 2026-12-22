@@ -28,7 +28,7 @@ from hiv_assemble.versions import (
 
 ABOUT_TEXT = f"""HIVAmpliconAssemble
 
-用途：对 HIV 扩增子 Illumina 双端读段进行 fastp 质量控制、去引物、FLASH 合并、去冗余，并用 CAP3 做 de novo 组装，输出 contig FASTA。
+用途：对 HIV 扩增子 Illumina 双端读段依次做 fastp 质控、cutadapt 引物切除、FLASH 双端合并、cd-hit-est 去冗余和 CAP3 组装，输出 contig FASTA。
 
 FLASH {FLASH_VERSION}
 出处：https://ccb.jhu.edu/software/FLASH/

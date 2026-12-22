@@ -17,7 +17,7 @@ from hiv_assemble.versions import (
 
 
 def build_parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(description="HIV 扩增子质量控制、双端合并与 CAP3 组装")
+    parser = argparse.ArgumentParser(description="HIV 扩增子质控、引物切除、双端合并、去冗余与 CAP3 组装")
     parser.add_argument("--input", help="输入文件夹")
     parser.add_argument("--output", help="输出目录")
     parser.add_argument("--max-unique", type=int, default=DEFAULT_MAX_UNIQUE, help="去冗余后序列上限")

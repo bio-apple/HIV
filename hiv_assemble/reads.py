@@ -7,7 +7,6 @@ from hiv_assemble.errors import CancelledError, SampleError
 from hiv_assemble.fastq.header_parser import parse_header
 
 ALLOWED_BASES = set("ACGTN")
-COMPLEMENT = str.maketrans("ACGTN", "TGCAN")
 
 
 def open_text(path: Path):
@@ -20,15 +19,6 @@ def open_text(path: Path):
 
 def read_id_key(header: str) -> str:
     return parse_header(header).read_id
-
-
-def reverse_complement(sequence: str) -> str:
-    return sequence.translate(COMPLEMENT)[::-1]
-
-
-def representative_sequence(sequence: str) -> str:
-    reverse = reverse_complement(sequence)
-    return sequence if sequence <= reverse else reverse
 
 
 def validate_sequence(sequence: str) -> str:

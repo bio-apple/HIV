@@ -56,7 +56,6 @@ def run_fastp(
         "--cut_tail",
         "--length_required",
         "75",
-        "--dedup",
     ]
     try:
         _run_logged(command, sample_dir / "fastp.log", cancel_event, env=None, cwd=_fastp_cwd(toolchain))
