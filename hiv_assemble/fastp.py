@@ -62,6 +62,7 @@ def run_fastp(
         "20",
         "--correction",
         "--detect_adapter_for_pe",
+        "--dedup",
     ]
     try:
         run_logged(command, sample_dir / "fastp.log", cancel_event, env=None, cwd=_fastp_cwd(toolchain))

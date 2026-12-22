@@ -8,10 +8,10 @@
 
 1. 扫描输入文件夹这一层，按 Illumina、MGI 和常见 R1/R2 文件名配对。同一文库的多条泳道和分块归入同一样本，不同基因区域保持分开。
 2. 核对 R1/R2 条数、读段标识和标题中的读段方向。
-3. 质控：用 fastp 做接头切除、质量过滤和重叠区碱基校正：`--cut_front --cut_front_window_size 4 --cut_front_mean_quality 20 --cut_tail --cut_tail_window_size 4 --cut_tail_mean_quality 20 --correction --n_base_limit 5 --qualified_quality_phred 20 --unqualified_percent_limit 10 --detect_adapter_for_pe`。
+3. 质控：用 fastp 做接头切除、质量过滤、重叠区碱基校正和去重复：`--cut_front --cut_front_window_size 4 --cut_front_mean_quality 20 --cut_tail --cut_tail_window_size 4 --cut_tail_mean_quality 20 --correction --n_base_limit 5 --qualified_quality_phred 20 --unqualified_percent_limit 10 --detect_adapter_for_pe --dedup`。
 4. 引物切除：再次核对清洁双端读段。若同时提供了正向引物和反向引物，则用 cutadapt 切除两端引物：`-a ^正向引物...反向引物的反向互补 -A ^反向引物...正向引物的反向互补 -e 0.1 -m 75 --discard-untrimmed`。R1 的 5' 端匹配正向引物，R2 的 5' 端匹配反向引物；若读段 3' 端出现对侧引物的反向互补，也一并切除。5' 端找不到引物，或切除后任一条短于 75 bp，则丢掉这一对。未提供引物时跳过这一步。
 5. 双端合并：用 FLASH 合并去引物后的双端读段；未去引物时合并清洁双端读段。只有合并成功的读段进入后续步骤。
-6. 去冗余：只保留合并读段，转为大写 FASTA，去掉短于 500 bp 的序列，再用 cd-hit-est 去冗余。只有全长完全相同的序列才合并。
+6. 去冗余：只保留合并读段，转为大写 FASTA，去掉短于 500 bp 的序列，再用 cd-hit-est 去冗余。全长完全相同的序列会合并；较短序列若整段碱基与较长序列中某一连续片段完全相同，也并入较长序列。反向互补序列，以及反向互补后整段落在较长序列中的较短序列，合并到同一个 cluster。
 7. 组装：把 cd-hit-est 输出的 FASTA 交给 CAP3 做 de novo 组装。主交付物为 `{样本名}.contigs.fasta`。每个样本目录还会保留清洁读段、`flash.extendedFrags.fastq`、`cd-hit-est.fasta`、`{样本名}.fastp.html`、`{样本名}.fastp.json` 和各步骤日志。去引物后还会保留 `{样本名}.primer_R1.fastq.gz`、`{样本名}.primer_R2.fastq.gz`、`{样本名}.cutadapt.json`、`cutadapt.log` 和 `primer.log`。
 
 FLASH 默认最小重叠为 10，最大错配比例为 0。CAP3 默认重叠长度下限为 40，重叠一致性为 80。去冗余后序列上限默认为 20000。这些值可在命令行和图形界面的高级设置中修改。

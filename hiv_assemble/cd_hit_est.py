@@ -22,7 +22,7 @@ def run_cdhit_est(toolchain: Toolchain, fasta: Path, sample_dir: Path, cancel_ev
         "-n",
         "10",
         "-r",
-        "0",
+        "1",
         "-d",
         "0",
         "-M",
@@ -34,7 +34,7 @@ def run_cdhit_est(toolchain: Toolchain, fasta: Path, sample_dir: Path, cancel_ev
         "-aS",
         "1.0",
         "-aL",
-        "1.0",
+        "0.0",
         "-l",
         "10",
     ]

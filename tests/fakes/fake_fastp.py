@@ -34,6 +34,7 @@ def main() -> int:
             "--cut_tail",
             "--correction",
             "--detect_adapter_for_pe",
+            "--dedup",
         }:
             values[key] = True
             index += 1
