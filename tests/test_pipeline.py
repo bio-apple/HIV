@@ -1,4 +1,5 @@
 import os
+import random
 import stat
 import tempfile
 import unittest
@@ -9,9 +10,11 @@ from hiv_assemble.options import AnalysisOptions
 from hiv_assemble.pipeline import run_batch
 from hiv_assemble.runtime import Toolchain
 
-FLASH = Path("/tmp/hiv-tools/FLASH-1.2.11/flash")
 FAKE_CAP3 = Path(__file__).resolve().parent / "fakes" / "fake_cap3.py"
 FAKE_FASTP = Path(__file__).resolve().parent / "fakes" / "fake_fastp.py"
+FLASH = Path("/Users/yfan/Desktop/bio-apple/HIV/tools/flash")
+if not FLASH.exists():
+    FLASH = Path("/tmp/hiv-tools/FLASH-1.2.11/flash")
 CDHIT = Path("/Users/yfan/Desktop/bio-apple/HIV/tools/cd-hit-est")
 CUTADAPT = Path("/Users/yfan/Desktop/bio-apple/HIV/tools/cutadapt")
 
@@ -20,15 +23,20 @@ def _revcomp(sequence: str) -> str:
     return sequence.translate(str.maketrans("ACGT", "TGCA"))[::-1]
 
 
+def _fragment(length: int = 520) -> str:
+    rng = random.Random(520)
+    return "".join(rng.choice("ACGT") for _ in range(length))
+
+
 def write_pair(folder: Path, sample: str, overlap: bool = True) -> None:
-    # 80 bp reads; overlapping pairs come from a 100 bp fragment.
-    fragment = "ACGTACGTACGTACGTACGTAAAACCCCGGGGTTTTACGTGGGGCCCCAAAATTTTAGCTACGTACGTAAAACCCCGGGGTTTTAAAACCCCGGGG"
-    left = fragment[:80]
-    right = _revcomp(fragment[-80:]) if overlap else "TGCATGCATGCATGCATGCATGCATGCATGCATGCATGCATGCATGCATGCATGCATGCATGCATGCATGCATGCATGCA"
+    # 520 bp reads covering the same fragment, so FLASH can merge to >= 500 bp.
+    fragment = _fragment()
+    left = fragment
+    right = _revcomp(fragment) if overlap else _fragment()
     r1 = folder / f"{sample}_R1.fastq"
     r2 = folder / f"{sample}_R2.fastq"
-    r1.write_text(f"@{sample}/1\n{left}\n+\n{'I'*80}\n@{sample}b/1\n{left}\n+\n{'I'*80}\n", encoding="ascii")
-    r2.write_text(f"@{sample}/2\n{right}\n+\n{'I'*80}\n@{sample}b/2\n{right}\n+\n{'I'*80}\n", encoding="ascii")
+    r1.write_text(f"@{sample}/1\n{left}\n+\n{'I'*520}\n@{sample}b/1\n{left}\n+\n{'I'*520}\n", encoding="ascii")
+    r2.write_text(f"@{sample}/2\n{right}\n+\n{'I'*520}\n@{sample}b/2\n{right}\n+\n{'I'*520}\n", encoding="ascii")
 
 
 @unittest.skipUnless(FLASH.exists() and CDHIT.exists(), "local FLASH and cd-hit-est are required")
@@ -70,6 +78,7 @@ class PipelineTests(unittest.TestCase):
             self.assertFalse((out / "B_ok" / "derep.fasta").exists())
             self.assertTrue((out / "B_ok" / "B_ok.clean_R1.fastq.gz").exists())
             self.assertTrue((out / "B_ok" / "B_ok.fastp.json").exists())
+            self.assertTrue((out / "B_ok" / "flash.extendedFrags.fastq").exists())
             self.assertIn("过滤前读段", summary)
             self.assertIn("成功:", summary)
             self.assertIn("B_ok", summary)
@@ -78,6 +87,7 @@ class PipelineTests(unittest.TestCase):
             self.assertTrue((out / "batch_summary.txt").exists())
             log = (out / "batch.log").read_text(encoding="utf-8")
             self.assertIn("[INFO] 开始批次", log)
+            self.assertIn("FLASH 1.2.11", log)
             self.assertIn("fastp 1.3.3", log)
             self.assertIn("[INFO] 批次结束", log)
 
@@ -145,7 +155,7 @@ class PipelineTests(unittest.TestCase):
             self.assertIn("LONG1", summary)
 
     @unittest.skipUnless(CUTADAPT.exists(), "local cutadapt is required")
-    def test_primer_trim_before_flash(self):
+    def test_primer_trim_before_merge(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             inp = root / "in"
@@ -153,7 +163,7 @@ class PipelineTests(unittest.TestCase):
             inp.mkdir()
             forward = "GGAAGCTTCC"
             reverse = "CCTTAATTGG"
-            insert = "TTGACCTGAACCGGTTAAGTTGACCTGAACCGGTTAAGTTGACCTGAACCGGTTAAGTTGACCTGAACCGGTTAAGTTGA"
+            insert = _fragment()
             left = forward + insert
             right = reverse + _revcomp(insert)
             (inp / "P1_R1.fastq").write_text(

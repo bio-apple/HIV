@@ -32,7 +32,7 @@ ABOUT_TEXT = f"""HIVAmpliconAssemble
 
 FLASH {FLASH_VERSION}
 出处：https://ccb.jhu.edu/software/FLASH/
-许可：开源软件
+许可：GPL
 
 fastp {FASTP_VERSION}
 出处：https://github.com/OpenGene/fastp

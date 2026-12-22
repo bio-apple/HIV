@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""fastp stand-in: copy paired FASTQ through and write a small JSON report."""
+"""fastp stand-in: copy paired FASTQ through and write a minimal JSON report."""
 
 import gzip
 import json
@@ -29,7 +29,12 @@ def main() -> int:
     index = 0
     while index < len(args):
         key = args[index]
-        if key in {"--cut_front", "--cut_tail"}:
+        if key in {
+            "--cut_front",
+            "--cut_tail",
+            "--correction",
+            "--detect_adapter_for_pe",
+        }:
             values[key] = True
             index += 1
             continue
@@ -43,14 +48,13 @@ def main() -> int:
     before = _count_reads(r1) + _count_reads(r2)
     _write_gzip(Path(values["-o"]), r1)
     _write_gzip(Path(values["-O"]), r2)
-    after = before
     Path(values["-h"]).write_text("<html><body>fastp fake report</body></html>\n", encoding="utf-8")
     Path(values["-j"]).write_text(
         json.dumps(
             {
                 "summary": {
                     "before_filtering": {"total_reads": before},
-                    "after_filtering": {"total_reads": after},
+                    "after_filtering": {"total_reads": before},
                 }
             }
         ),

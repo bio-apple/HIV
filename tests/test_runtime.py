@@ -86,7 +86,7 @@ class RuntimeSelectionTests(unittest.TestCase):
             path.write_text("#!/bin/sh\n", encoding="ascii")
             path.chmod(stat.S_IRUSR)
             with self.assertRaises(BatchError) as caught:
-                ensure_local_tool(path, "FLASH")
+                ensure_local_tool(path, "fastp")
             self.assertIn("执行权限", str(caught.exception))
 
     def test_external_timeout_is_reported(self):

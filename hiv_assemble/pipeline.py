@@ -23,7 +23,7 @@ from hiv_assemble.reads import (
 )
 from hiv_assemble.runtime import Toolchain, detect_toolchain
 from hiv_assemble.summary import write_batch_summary
-from hiv_assemble.versions import CDHIT_MIN_LENGTH, DEFAULT_MAX_UNIQUE
+from hiv_assemble.versions import DEFAULT_MAX_UNIQUE, MERGED_MIN_LENGTH
 
 
 def run_batch(
@@ -157,11 +157,11 @@ def _run_sample(sample, sample_dir, options, tools, progress, cancel_event, inde
         cancel_event=cancel_event,
     )
 
-    flash_r1, flash_r2 = clean_r1, clean_r2
+    merge_r1, merge_r2 = clean_r1, clean_r2
     primer_note = ""
     if options.trim_primers():
         _report(progress, sample.name, "去引物", index, total, runtime)
-        flash_r1, flash_r2, kept, dropped = run_cutadapt(
+        merge_r1, merge_r2, kept, dropped = run_cutadapt(
             tools,
             sample.name,
             clean_r1,
@@ -185,8 +185,8 @@ def _run_sample(sample, sample_dir, options, tools, progress, cancel_event, inde
         if kept == 0:
             raise SampleError(f"样本 {sample.name} 在去引物后没有剩余读段")
         validate_pair(
-            flash_r1,
-            flash_r2,
+            merge_r1,
+            merge_r2,
             sample_name=sample.name,
             after_qc=True,
             mode=options.header_validation,
@@ -196,16 +196,16 @@ def _run_sample(sample, sample_dir, options, tools, progress, cancel_event, inde
         primer_note = f"，去引物后读段对 {kept}"
 
     _report(progress, sample.name, "FLASH 合并", index, total, runtime)
-    merged_fastq = run_flash(tools, flash_r1, flash_r2, sample_dir, cancel_event, options)
+    merged_fastq = run_flash(tools, merge_r1, merge_r2, sample_dir, cancel_event, options)
     sequences = fastq_to_fasta_sequences(merged_fastq)
     if not sequences:
         raise SampleError("FLASH 没有合并出任何读段")
 
     merged_fasta = sample_dir / "merged.fasta"
     write_fasta(merged_fasta, [(f"merged{i}", seq) for i, seq in enumerate(sequences, start=1)])
-    kept = [(f"merged{i}", seq) for i, seq in enumerate(sequences, start=1) if len(seq) >= CDHIT_MIN_LENGTH]
+    kept = [(f"merged{i}", seq) for i, seq in enumerate(sequences, start=1) if len(seq) >= MERGED_MIN_LENGTH]
     if not kept:
-        raise SampleError(f"去掉短于 {CDHIT_MIN_LENGTH} bp 的序列后没有剩余合并读段")
+        raise SampleError(f"去掉短于 {MERGED_MIN_LENGTH} bp 的序列后没有剩余合并读段")
     cdhit_fasta = sample_dir / "merged.long.fasta"
     write_fasta(cdhit_fasta, kept)
 
@@ -259,7 +259,7 @@ def _sample_inputs(sample: SamplePair, sample_dir: Path) -> tuple[Path, Path]:
 
 
 def _runtime_text(tools: Toolchain) -> str:
-    return f"fastp {tools.fastp_label}；CAP3 {tools.cap3_label}"
+    return f"FLASH {tools.flash}；fastp {tools.fastp_label}；CAP3 {tools.cap3_label}"
 
 
 def _mark_remaining_cancelled(rows: list[dict], start: int) -> None:
