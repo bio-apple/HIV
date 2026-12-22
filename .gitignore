@@ -1,0 +1,13 @@
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.venv/
+dist/
+build/
+*.spec
+tools/flash
+tools/flash.exe
+tools/cap3
+tools/cap3.exe
+tools/cygwin/
+tools/linux/
