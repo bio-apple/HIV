@@ -32,8 +32,9 @@ class ReadTests(unittest.TestCase):
             self.assertEqual(validate_pair(r1, r2), 2)
 
             write_fastq(r2, [("@r1/2", "ACGT")])
-            with self.assertRaises(SampleError):
-                validate_pair(r1, r2)
+            with self.assertRaises(SampleError) as caught:
+                validate_pair(r1, r2, sample_name="Sample1")
+            self.assertIn("样本 Sample1 的 R1 和 R2 文件行数不匹配，请检查文件完整性", str(caught.exception))
 
 
 if __name__ == "__main__":

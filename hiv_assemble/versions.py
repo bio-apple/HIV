@@ -1,0 +1,11 @@
+"""Pinned tool versions shown in the About window and batch log."""
+
+FLASH_VERSION = "1.2.11"
+FASTP_VERSION = "1.3.3"
+CAP3_VERSION = "2015-02-11"
+DEFAULT_MAX_UNIQUE = 20000
+
+FLASH_MIN_OVERLAP = 10
+FLASH_MAX_MISMATCH = 0.25
+CAP3_OVERLAP = 40
+CAP3_IDENTITY = 80

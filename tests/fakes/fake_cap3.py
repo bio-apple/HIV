@@ -6,7 +6,7 @@ import sys
 
 
 def main() -> int:
-    fasta = Path(sys.argv[1])
+    fasta = next(Path(arg) for arg in sys.argv[1:] if Path(arg).is_file())
     records = []
     name = None
     chunks = []

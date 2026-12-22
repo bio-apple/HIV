@@ -75,7 +75,8 @@ def iter_fastq(path: Path):
         raise SampleError(f"文件不是有效的 FASTQ 文本: {path.name}") from exc
 
 
-def validate_pair(r1: Path, r2: Path) -> int:
+def validate_pair(r1: Path, r2: Path, sample_name: str = "", after_qc: bool = False) -> int:
+    who = f"样本 {sample_name} 的 " if sample_name else ""
     count = 0
     left = iter_fastq(r1)
     right = iter_fastq(r2)
@@ -85,14 +86,14 @@ def validate_pair(r1: Path, r2: Path) -> int:
         if rec1 is None and rec2 is None:
             break
         if rec1 is None or rec2 is None:
-            raise SampleError("R1 与 R2 的读段条数不一致")
+            raise SampleError(f"{who}R1 和 R2 文件行数不匹配，请检查文件完整性")
         if read_id_key(rec1[0]) != read_id_key(rec2[0]):
-            raise SampleError(
-                f"R1 与 R2 读段名不对应: {read_id_key(rec1[0])} / {read_id_key(rec2[0])}"
-            )
+            raise SampleError(f"{who}R1 和 R2 读段名不一致，请检查文件完整性")
         count += 1
     if count == 0:
-        raise SampleError("FASTQ 中没有读段")
+        if after_qc and sample_name:
+            raise SampleError(f"样本 {sample_name} 在质量控制后没有剩余读段")
+        raise SampleError(f"{who}FASTQ 中没有读段" if who else "FASTQ 中没有读段")
     return count
 
 

@@ -5,13 +5,14 @@ from pathlib import Path
 
 from hiv_assemble.derep import write_derep_fasta
 from hiv_assemble.errors import BatchError, CancelledError, SampleError
-from hiv_assemble.external import run_cap3, run_flash
+from hiv_assemble.external import run_cap3, run_fastp, run_flash
+from hiv_assemble.logging_setup import configure_batch_logging
+from hiv_assemble.options import AnalysisOptions
 from hiv_assemble.pairing import scan_input_folder
 from hiv_assemble.reads import fastq_to_fasta_sequences, read_fasta_records, validate_pair, write_fasta
 from hiv_assemble.runtime import Toolchain, detect_toolchain
 from hiv_assemble.summary import write_batch_summary
-
-DEFAULT_MAX_UNIQUE = 20000
+from hiv_assemble.versions import CAP3_VERSION, DEFAULT_MAX_UNIQUE, FASTP_VERSION, FLASH_VERSION
 
 
 def run_batch(
@@ -23,13 +24,16 @@ def run_batch(
     progress=None,
     cancel_event=None,
     toolchain: Toolchain | None = None,
+    options: AnalysisOptions | None = None,
 ) -> str:
     input_dir = input_dir.resolve()
     output_dir = output_dir.resolve()
     if not input_dir.is_dir():
         raise BatchError("输入文件夹不存在")
-    if max_unique < 1:
-        raise BatchError("去冗余后序列上限必须大于 0")
+    chosen = options or AnalysisOptions(max_unique=max_unique)
+    if options is None:
+        chosen.max_unique = max_unique
+    chosen.validate()
 
     scan = scan_input_folder(input_dir)
     unpaired = [path.name for path in scan.unpaired_files]
@@ -39,13 +43,23 @@ def run_batch(
 
     tools = toolchain or detect_toolchain()
     output_dir.mkdir(parents=True, exist_ok=True)
+    logger = configure_batch_logging(output_dir)
+    runtime = _runtime_text(tools)
+    logger.info(
+        "开始批次。工具版本：FLASH %s；fastp %s（%s）；CAP3 %s（%s）",
+        FLASH_VERSION,
+        FASTP_VERSION,
+        tools.fastp_label,
+        CAP3_VERSION,
+        tools.cap3_label,
+    )
     rows = [{"sample": sample.name, "status": "pending", "reason": ""} for sample in scan.samples]
 
     for index, sample in enumerate(scan.samples):
         if cancel_event is not None and cancel_event.is_set():
             _mark_remaining_cancelled(rows, index)
             break
-        _report(progress, sample.name, "准备", index, len(scan.samples), tools.cap3_label)
+        _report(progress, sample.name, "准备", index, len(scan.samples), runtime)
         sample_dir = output_dir / sample.name
         if sample_dir.exists():
             allow = overwrite
@@ -53,32 +67,53 @@ def run_batch(
                 allow = bool(confirm_overwrite(sample.name))
             if not allow:
                 rows[index] = {"sample": sample.name, "status": "skipped", "reason": "结果目录已存在，未覆盖"}
+                logger.info("跳过样本 %s：结果目录已存在，未覆盖", sample.name)
                 continue
             shutil.rmtree(sample_dir)
         sample_dir.mkdir(parents=True, exist_ok=True)
+        (sample_dir / "versions.txt").write_text(
+            f"FLASH {FLASH_VERSION}\nfastp {FASTP_VERSION} ({tools.fastp_label})\nCAP3 {CAP3_VERSION} ({tools.cap3_label})\n",
+            encoding="utf-8",
+        )
         try:
-            _run_sample(sample, sample_dir, max_unique, tools, progress, cancel_event, index, len(scan.samples))
-            rows[index] = {"sample": sample.name, "status": "success", "reason": ""}
+            reason = _run_sample(
+                sample, sample_dir, chosen, tools, progress, cancel_event, index, len(scan.samples), runtime
+            )
+            rows[index] = {"sample": sample.name, "status": "success", "reason": reason}
+            logger.info("样本 %s 完成。%s", sample.name, reason)
         except CancelledError:
             rows[index] = {"sample": sample.name, "status": "failed", "reason": "用户取消"}
+            logger.error("样本 %s 用户取消", sample.name)
             _mark_remaining_cancelled(rows, index + 1)
             break
         except SampleError as exc:
             rows[index] = {"sample": sample.name, "status": "failed", "reason": str(exc)}
+            logger.error("%s", exc)
         except Exception as exc:  # noqa: BLE001
-            rows[index] = {"sample": sample.name, "status": "failed", "reason": f"未预期错误: {exc}"}
+            message = f"样本 {sample.name} 出现未预期错误: {exc}"
+            rows[index] = {"sample": sample.name, "status": "failed", "reason": message}
+            logger.error("%s", message)
 
     summary = write_batch_summary(output_dir / "batch_summary.txt", rows, unpaired, conflicts)
-    _report(progress, "", "完成", len(scan.samples), len(scan.samples), tools.cap3_label)
+    logger.info("批次结束")
+    _report(progress, "", "完成", len(scan.samples), len(scan.samples), runtime)
     return summary
 
 
-def _run_sample(sample, sample_dir, max_unique, tools, progress, cancel_event, index, total) -> None:
-    _report(progress, sample.name, "核对读段", index, total, tools.cap3_label)
-    validate_pair(sample.r1, sample.r2)
+def _run_sample(sample, sample_dir, options, tools, progress, cancel_event, index, total, runtime) -> str:
+    _report(progress, sample.name, "核对读段", index, total, runtime)
+    validate_pair(sample.r1, sample.r2, sample_name=sample.name)
 
-    _report(progress, sample.name, "FLASH 合并", index, total, tools.cap3_label)
-    merged_fastq = run_flash(tools, sample.r1, sample.r2, sample_dir, cancel_event)
+    _report(progress, sample.name, "质量控制", index, total, runtime)
+    clean_r1, clean_r2, before, after = run_fastp(
+        tools, sample.name, sample.r1, sample.r2, sample_dir, cancel_event
+    )
+    if after == 0:
+        raise SampleError(f"样本 {sample.name} 在质量控制后没有剩余读段")
+    validate_pair(clean_r1, clean_r2, sample_name=sample.name, after_qc=True)
+
+    _report(progress, sample.name, "FLASH 合并", index, total, runtime)
+    merged_fastq = run_flash(tools, clean_r1, clean_r2, sample_dir, cancel_event, options)
     sequences = fastq_to_fasta_sequences(merged_fastq)
     if not sequences:
         raise SampleError("FLASH 没有合并出任何读段")
@@ -86,16 +121,21 @@ def _run_sample(sample, sample_dir, max_unique, tools, progress, cancel_event, i
     merged_fasta = sample_dir / "merged.fasta"
     write_fasta(merged_fasta, [(f"merged{i}", seq) for i, seq in enumerate(sequences, start=1)])
 
-    _report(progress, sample.name, "去冗余", index, total, tools.cap3_label)
+    _report(progress, sample.name, "去冗余", index, total, runtime)
     derep_fasta = sample_dir / "derep.fasta"
-    write_derep_fasta(derep_fasta, sequences, max_unique)
+    write_derep_fasta(derep_fasta, sequences, options.max_unique)
 
-    _report(progress, sample.name, "CAP3 组装", index, total, tools.cap3_label)
-    cap3_contigs = run_cap3(tools, derep_fasta, sample_dir, cancel_event)
+    _report(progress, sample.name, "CAP3 组装", index, total, runtime)
+    cap3_contigs = run_cap3(tools, derep_fasta, sample_dir, cancel_event, options)
     records = read_fasta_records(cap3_contigs)
     if not records:
         raise SampleError("CAP3 没有产出 contig")
     write_fasta(sample_dir / f"{sample.name}.contigs.fasta", records)
+    return f"过滤前读段 {before}，过滤后读段 {after}"
+
+
+def _runtime_text(tools: Toolchain) -> str:
+    return f"fastp {tools.fastp_label}；CAP3 {tools.cap3_label}"
 
 
 def _mark_remaining_cancelled(rows: list[dict], start: int) -> None:

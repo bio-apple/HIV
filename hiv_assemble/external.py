@@ -1,19 +1,90 @@
 from __future__ import annotations
 
+import json
 import os
 import shutil
 import subprocess
+import tempfile
 from pathlib import Path
 
 from hiv_assemble.errors import CancelledError, SampleError
+from hiv_assemble.options import AnalysisOptions
 from hiv_assemble.runtime import Toolchain, needs_ascii_workdir
 
 
-def run_flash(toolchain: Toolchain, r1: Path, r2: Path, sample_dir: Path, cancel_event) -> Path:
+def run_fastp(
+    toolchain: Toolchain,
+    sample_name: str,
+    r1: Path,
+    r2: Path,
+    sample_dir: Path,
+    cancel_event,
+) -> tuple[Path, Path, int, int]:
+    clean_r1 = sample_dir / f"{sample_name}.clean_R1.fastq.gz"
+    clean_r2 = sample_dir / f"{sample_name}.clean_R2.fastq.gz"
+    html = sample_dir / f"{sample_name}.fastp.html"
+    report = sample_dir / f"{sample_name}.fastp.json"
+    work_r1, work_r2, work_dir, cleanup = _prepare_work_paths(r1, r2, sample_dir)
+    out1 = work_dir / clean_r1.name
+    out2 = work_dir / clean_r2.name
+    out_html = work_dir / html.name
+    out_json = work_dir / report.name
+    command = toolchain.fastp_command + [
+        "-i",
+        _tool_path(toolchain.fastp_mode, work_r1),
+        "-I",
+        _tool_path(toolchain.fastp_mode, work_r2),
+        "-o",
+        _tool_path(toolchain.fastp_mode, out1),
+        "-O",
+        _tool_path(toolchain.fastp_mode, out2),
+        "-h",
+        _tool_path(toolchain.fastp_mode, out_html),
+        "-j",
+        _tool_path(toolchain.fastp_mode, out_json),
+    ]
+    try:
+        _run_logged(command, sample_dir / "fastp.log", cancel_event, env=None, cwd=_fastp_cwd(toolchain))
+        _copy_if_needed(out1, clean_r1)
+        _copy_if_needed(out2, clean_r2)
+        _copy_if_needed(out_html, html)
+        _copy_if_needed(out_json, report)
+    finally:
+        if cleanup is not None:
+            shutil.rmtree(cleanup, ignore_errors=True)
+    if not clean_r1.exists() or not clean_r2.exists() or not report.exists():
+        raise SampleError("fastp 未生成清洁读段或 JSON 报告")
+    before, after = read_fastp_counts(report)
+    return clean_r1, clean_r2, before, after
+
+
+def read_fastp_counts(path: Path) -> tuple[int, int]:
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+        summary = data["summary"]
+        before = int(summary["before_filtering"]["total_reads"])
+        after = int(summary["after_filtering"]["total_reads"])
+    except (OSError, KeyError, TypeError, ValueError, json.JSONDecodeError) as exc:
+        raise SampleError(f"无法读取 fastp JSON 报告: {path.name}") from exc
+    return before, after
+
+
+def run_flash(
+    toolchain: Toolchain,
+    r1: Path,
+    r2: Path,
+    sample_dir: Path,
+    cancel_event,
+    options: AnalysisOptions,
+) -> Path:
     work_r1, work_r2, work_dir, cleanup = _prepare_work_paths(r1, r2, sample_dir)
     log_path = sample_dir / "flash.log"
     command = [
         str(toolchain.flash),
+        "-m",
+        str(options.flash_min_overlap),
+        "-x",
+        str(options.flash_max_mismatch),
         "-o",
         "flash",
         "-d",
@@ -21,46 +92,60 @@ def run_flash(toolchain: Toolchain, r1: Path, r2: Path, sample_dir: Path, cancel
         str(work_r1),
         str(work_r2),
     ]
-    _run_logged(command, log_path, cancel_event, env=None)
-    merged = work_dir / "flash.extendedFrags.fastq"
-    if not merged.exists():
-        raise SampleError("FLASH 未生成合并读段文件")
-    target = sample_dir / "flash.extendedFrags.fastq"
-    if merged.resolve() != target.resolve():
-        shutil.copy2(merged, target)
-        for extra in work_dir.glob("flash.*"):
-            dest = sample_dir / extra.name
-            if extra.resolve() != dest.resolve():
-                shutil.copy2(extra, dest)
-    if cleanup is not None:
-        shutil.rmtree(cleanup, ignore_errors=True)
-    return target
+    try:
+        _run_logged(command, log_path, cancel_event, env=None)
+        merged = work_dir / "flash.extendedFrags.fastq"
+        if not merged.exists():
+            raise SampleError("FLASH 未生成合并读段文件")
+        target = sample_dir / "flash.extendedFrags.fastq"
+        if merged.resolve() != target.resolve():
+            shutil.copy2(merged, target)
+            for extra in work_dir.glob("flash.*"):
+                dest = sample_dir / extra.name
+                if extra.resolve() != dest.resolve():
+                    shutil.copy2(extra, dest)
+        return target
+    finally:
+        if cleanup is not None:
+            shutil.rmtree(cleanup, ignore_errors=True)
 
 
-def run_cap3(toolchain: Toolchain, fasta: Path, sample_dir: Path, cancel_event) -> Path:
+def run_cap3(
+    toolchain: Toolchain,
+    fasta: Path,
+    sample_dir: Path,
+    cancel_event,
+    options: AnalysisOptions,
+) -> Path:
     work_fasta, work_dir, cleanup = _prepare_single_path(fasta, sample_dir)
     log_path = sample_dir / "cap3.log"
-    command = toolchain.cap3_command + [str(work_fasta)]
+    fasta_arg = _tool_path(toolchain.cap3_mode, work_fasta)
+    command = toolchain.cap3_command + [
+        fasta_arg,
+        "-o",
+        str(options.cap3_overlap),
+        "-p",
+        str(options.cap3_identity),
+    ]
     env = os.environ.copy()
     if toolchain.cygwin_bin is not None:
         env["PATH"] = str(toolchain.cygwin_bin) + os.pathsep + env.get("PATH", "")
-        command = toolchain.cap3_command + [_cygwin_path(work_fasta)]
-    if toolchain.cap3_mode == "wsl":
-        command = toolchain.cap3_command + [_wsl_path(work_fasta)]
-    _run_logged(command, log_path, cancel_event, env=env, cwd=work_dir)
-    contigs = Path(str(work_fasta) + ".cap.contigs")
-    if not contigs.exists():
-        raise SampleError("CAP3 未生成 contig 文件")
-    for extra in work_dir.glob(work_fasta.name + ".cap.*"):
-        dest = sample_dir / extra.name.replace(work_fasta.name, fasta.name)
-        if extra.resolve() != dest.resolve():
-            shutil.copy2(extra, dest)
-    if cleanup is not None:
-        shutil.rmtree(cleanup, ignore_errors=True)
-    copied = sample_dir / (fasta.name + ".cap.contigs")
-    if not copied.exists():
-        copied = sample_dir / contigs.name
-    return copied
+    try:
+        _run_logged(command, log_path, cancel_event, env=env, cwd=work_dir)
+        contigs = Path(str(work_fasta) + ".cap.contigs")
+        if not contigs.exists():
+            raise SampleError("CAP3 未生成 contig 文件")
+        for extra in work_dir.glob(work_fasta.name + ".cap.*"):
+            dest = sample_dir / extra.name.replace(work_fasta.name, fasta.name)
+            if extra.resolve() != dest.resolve():
+                shutil.copy2(extra, dest)
+        copied = sample_dir / (fasta.name + ".cap.contigs")
+        if not copied.exists():
+            copied = sample_dir / contigs.name
+        return copied
+    finally:
+        if cleanup is not None:
+            shutil.rmtree(cleanup, ignore_errors=True)
 
 
 def _run_logged(command, log_path: Path, cancel_event, env=None, cwd=None) -> None:
@@ -96,8 +181,7 @@ def _run_logged(command, log_path: Path, cancel_event, env=None, cwd=None) -> No
 def _prepare_work_paths(r1: Path, r2: Path, sample_dir: Path):
     if not needs_ascii_workdir([r1, r2, sample_dir]):
         return r1, r2, sample_dir, None
-    temp_dir = sample_dir / "_ascii_work"
-    temp_dir.mkdir(parents=True, exist_ok=True)
+    temp_dir = Path(tempfile.mkdtemp(prefix="hivasm_"))
     work_r1 = temp_dir / ("R1" + _suffix(r1))
     work_r2 = temp_dir / ("R2" + _suffix(r2))
     shutil.copy2(r1, work_r1)
@@ -108,11 +192,29 @@ def _prepare_work_paths(r1: Path, r2: Path, sample_dir: Path):
 def _prepare_single_path(path: Path, sample_dir: Path):
     if not needs_ascii_workdir([path, sample_dir]):
         return path, sample_dir, None
-    temp_dir = sample_dir / "_ascii_work_cap3"
-    temp_dir.mkdir(parents=True, exist_ok=True)
+    temp_dir = Path(tempfile.mkdtemp(prefix="hivasm_"))
     work_path = temp_dir / "reads.fasta"
     shutil.copy2(path, work_path)
     return work_path, temp_dir, temp_dir
+
+
+def _copy_if_needed(source: Path, target: Path) -> None:
+    if source.resolve() != target.resolve() and source.exists():
+        shutil.copy2(source, target)
+
+
+def _tool_path(mode: str, path: Path) -> str:
+    if mode == "wsl":
+        return _wsl_path(path)
+    if mode == "cygwin":
+        return _cygwin_path(path)
+    return str(path)
+
+
+def _fastp_cwd(toolchain: Toolchain) -> Path | None:
+    if toolchain.fastp_mode == "windows" and toolchain.fastp_command:
+        return Path(toolchain.fastp_command[0]).parent
+    return None
 
 
 def _suffix(path: Path) -> str:

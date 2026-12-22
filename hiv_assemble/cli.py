@@ -5,14 +5,31 @@ import sys
 from pathlib import Path
 
 from hiv_assemble.errors import BatchError
-from hiv_assemble.pipeline import DEFAULT_MAX_UNIQUE, run_batch
+from hiv_assemble.options import AnalysisOptions
+from hiv_assemble.pipeline import run_batch
+from hiv_assemble.versions import (
+    CAP3_IDENTITY,
+    CAP3_OVERLAP,
+    DEFAULT_MAX_UNIQUE,
+    FLASH_MAX_MISMATCH,
+    FLASH_MIN_OVERLAP,
+)
 
 
 def build_parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(description="HIV 扩增子双端合并与 CAP3 组装")
+    parser = argparse.ArgumentParser(description="HIV 扩增子质量控制、双端合并与 CAP3 组装")
     parser.add_argument("--input", help="输入文件夹")
     parser.add_argument("--output", help="输出目录")
     parser.add_argument("--max-unique", type=int, default=DEFAULT_MAX_UNIQUE, help="去冗余后序列上限")
+    parser.add_argument("--flash-min-overlap", type=int, default=FLASH_MIN_OVERLAP, help="FLASH 最小重叠，默认 10")
+    parser.add_argument(
+        "--flash-max-mismatch",
+        type=float,
+        default=FLASH_MAX_MISMATCH,
+        help="FLASH 最大错配比例，默认 0.25",
+    )
+    parser.add_argument("--cap3-overlap", type=int, default=CAP3_OVERLAP, help="CAP3 重叠长度下限，默认 40")
+    parser.add_argument("--cap3-identity", type=int, default=CAP3_IDENTITY, help="CAP3 重叠一致性，默认 80")
     parser.add_argument("--overwrite", action="store_true", help="覆盖已有样本结果目录")
     parser.add_argument("--gui", action="store_true", help="打开图形界面")
     return parser
@@ -28,12 +45,19 @@ def main(argv: list[str] | None = None) -> int:
         return 0
     if not args.input or not args.output:
         parser.error("命令行模式需要同时提供 --input 和 --output")
+    options = AnalysisOptions(
+        max_unique=args.max_unique,
+        flash_min_overlap=args.flash_min_overlap,
+        flash_max_mismatch=args.flash_max_mismatch,
+        cap3_overlap=args.cap3_overlap,
+        cap3_identity=args.cap3_identity,
+    )
     try:
         summary = run_batch(
             Path(args.input),
             Path(args.output),
-            max_unique=args.max_unique,
             overwrite=args.overwrite,
+            options=options,
         )
     except BatchError as exc:
         print(str(exc), file=sys.stderr)

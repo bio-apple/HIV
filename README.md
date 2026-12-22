@@ -1,29 +1,55 @@
 # HIVAmpliconAssemble
 
-面向 64 位 Windows 10/11 的 HIV 扩增子分析程序。输入一个文件夹中的 Illumina 双端 FASTQ，先用 FLASH 合并，再去冗余，最后用 CAP3 组装，输出每个样本的 contig FASTA。
+面向 64 位 Windows 10/11 的 HIV 扩增子分析程序。输入一个文件夹中的 Illumina 双端 FASTQ，先用 fastp 做质量控制，再用 FLASH 合并，去冗余后用 CAP3 组装，输出每个样本的 contig FASTA。
 
 ## 分析流程
 
 1. 扫描输入文件夹这一层，按 `_1/_2` 或 `_R1/_R2` 配对。
 2. 核对 R1/R2 条数和读段名。
-3. FLASH 1.2.11 使用默认参数合并。
-4. 只保留合并读段，转为大写 FASTA，按完全相同或反向互补去冗余。
-5. 标签写成 `>seqN_counts_length`，每种序列只送 1 条给 CAP3。
-6. 主交付物为 `{样本名}.contigs.fasta`。
+3. 用 fastp 1.3.3 默认参数做接头切除和质量过滤，不切引物，不去重。
+4. 再次核对清洁双端读段，然后用 FLASH 合并。
+5. 只保留合并读段，转为大写 FASTA，按完全相同或反向互补去冗余。
+6. 标签写成 `>seqN_counts_length`，每种序列只送 1 条给 CAP3。
+7. 主交付物为 `{样本名}.contigs.fasta`。每个样本目录还会保留清洁读段、`{样本名}.fastp.html`、`{样本名}.fastp.json` 和各步骤日志。
+
+FLASH 默认最小重叠为 10，最大错配比例为 0.25。CAP3 默认重叠长度下限为 40，重叠一致性为 80。去冗余后序列上限默认为 20000。这些值可在命令行和图形界面的高级设置中修改。
 
 ## 开发环境运行
 
 ```bash
 python3 -m hiv_assemble --gui
 python3 -m hiv_assemble --input /path/to/fastq --output /path/to/out
+python3 -m hiv_assemble --input /path/to/fastq --output /path/to/out --flash-min-overlap 10 --flash-max-mismatch 0.25 --cap3-overlap 40 --cap3-identity 80 --max-unique 20000
 ```
 
-本机需要能找到 `flash` 和 `cap3`，或把它们放到 `tools/`。
+本机需要能找到 `flash`、`fastp` 和 `cap3`，或把它们放到 `tools/`。批次日志写在输出目录的 `batch.log`，同时输出到标准错误。
 
-## Windows 打包
+## Windows 使用方式
 
-1. 按 `tools/README.md` 放入官方 FLASH 与 CAP3。
-2. 在 Windows 上运行 `packaging/windows/build.ps1`。
-3. 运行 `packaging/windows/install.ps1` 安装程序、Cygwin 运行库，并在可用时部署 WSL 中的 Linux 版 CAP3。
+有两种用法，结果相同。
+
+### 便携版
+
+1. 按 `tools/README.md` 放入官方工具后，在 Windows 上运行 `packaging/windows/build.ps1`。
+2. 运行 `packaging/windows/make_portable.ps1`，得到 `dist/HIVAmpliconAssemble-portable.zip`。
+3. 解压后直接运行 `HIVAmpliconAssemble.exe`，不必安装。程序会在同目录的 `tools` 中查找 FLASH、CAP3 和 fastp。
+
+### 安装版
+
+1. 同样先完成打包。
+2. 运行 `packaging/windows/install.ps1`。安装程序会检测已有 WSL，必要时提示一步启用 Ubuntu 24.04，并把 Linux 版 CAP3 和 fastp 部署到 `/opt/hiv-amplicon/`。
+3. 如果暂时不能使用 WSL，程序会改用 Cygwin 版 CAP3 和随包的 Windows `fastp.exe`。
 
 CAP3 仅限非营利使用。详见程序“关于”窗口。
+
+## 本机未能实际运行的 Windows 场景
+
+开发机是 macOS，下面这些情况只做了逻辑测试或文档说明，没有在真实 Windows 上执行：
+
+- 启动真正的 `HIVAmpliconAssemble.exe`
+- 检测和启用 WSL，以及在 Ubuntu 中运行 Linux 版 CAP3 / fastp
+- 用 Cygwin 运行 32 位 `cap3.exe`
+- 运行 Windows `fastp.exe` 及其 DLL
+- 运行官方 Linux fastp 1.3.3 二进制（当前机器是 ARM，无法执行该 x86-64 程序）
+
+运行时选择逻辑用替身做了单元测试：没有 WSL 时回退到 Cygwin 或 Windows fastp；工具缺失时给出明确错误。中文路径和超长路径使用 ASCII 临时目录，并已在本机流水线测试中覆盖。

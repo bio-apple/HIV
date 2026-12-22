@@ -29,10 +29,14 @@ def load_settings() -> dict:
         return {}
 
 
-def save_settings(input_dir: str, output_dir: str, max_unique: int) -> None:
+def save_settings(input_dir: str, output_dir: str, options) -> None:
     payload = {
         "input_dir": input_dir,
         "output_dir": output_dir,
-        "max_unique": max_unique,
+        "max_unique": options.max_unique,
+        "flash_min_overlap": options.flash_min_overlap,
+        "flash_max_mismatch": options.flash_max_mismatch,
+        "cap3_overlap": options.cap3_overlap,
+        "cap3_identity": options.cap3_identity,
     }
     settings_path().write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
