@@ -3,7 +3,8 @@ from __future__ import annotations
 import gzip
 from pathlib import Path
 
-from hiv_assemble.errors import SampleError
+from hiv_assemble.errors import CancelledError, SampleError
+from hiv_assemble.fastq.header_parser import parse_header
 
 ALLOWED_BASES = set("ACGTN")
 COMPLEMENT = str.maketrans("ACGTN", "TGCAN")
@@ -18,11 +19,7 @@ def open_text(path: Path):
 
 
 def read_id_key(header: str) -> str:
-    text = header[1:] if header.startswith("@") else header
-    token = text.split()[0]
-    if token.endswith("/1") or token.endswith("/2"):
-        token = token[:-2]
-    return token
+    return parse_header(header).read_id
 
 
 def reverse_complement(sequence: str) -> str:
@@ -69,32 +66,64 @@ def iter_fastq(path: Path):
                 yield header, sequence, quality
     except SampleError:
         raise
-    except OSError as exc:
+    except (OSError, EOFError) as exc:
         raise SampleError(f"无法读取文件 {path.name}: {exc}") from exc
     except UnicodeDecodeError as exc:
         raise SampleError(f"文件不是有效的 FASTQ 文本: {path.name}") from exc
 
 
-def validate_pair(r1: Path, r2: Path, sample_name: str = "", after_qc: bool = False) -> int:
-    who = f"样本 {sample_name} 的 " if sample_name else ""
+def validate_pair(
+    r1: Path,
+    r2: Path,
+    sample_name: str = "",
+    after_qc: bool = False,
+    mode: str = "strict",
+    sample_size: int = 10000,
+    cancel_event=None,
+) -> tuple[int, list[str]]:
+    who = f"样本 {sample_name}" if sample_name else "样本"
+    limit = None if mode == "strict" else sample_size if mode == "sampled" else 1000
     count = 0
+    checked = 0
+    saw_direction = False
+    warnings: list[str] = []
     left = iter_fastq(r1)
     right = iter_fastq(r2)
     while True:
+        if cancel_event is not None and cancel_event.is_set():
+            raise CancelledError("用户取消")
         rec1 = next(left, None)
         rec2 = next(right, None)
         if rec1 is None and rec2 is None:
             break
         if rec1 is None or rec2 is None:
-            raise SampleError(f"{who}R1 和 R2 文件行数不匹配，请检查文件完整性")
-        if read_id_key(rec1[0]) != read_id_key(rec2[0]):
-            raise SampleError(f"{who}R1 和 R2 读段名不一致，请检查文件完整性")
+            label = f"{who} 的 " if sample_name else ""
+            raise SampleError(f"{label}R1 和 R2 文件行数不匹配，请检查文件完整性")
         count += 1
+        if limit is not None and checked >= limit:
+            continue
+        checked += 1
+        info1 = parse_header(rec1[0])
+        info2 = parse_header(rec2[0])
+        if info1.contradictory or info2.contradictory:
+            raise SampleError(f"{who}: FASTQ 标题中的读段方向互相矛盾。")
+        if info1.read_id != info2.read_id:
+            raise SampleError(f"{who}: R1 和 R2 读段标识不一致。")
+        if info1.direction is not None:
+            saw_direction = True
+            if info1.direction != 1:
+                raise SampleError(f"{who}: R1 文件中的读段被标记为 Read {info1.direction}。")
+        if info2.direction is not None:
+            saw_direction = True
+            if info2.direction != 2:
+                raise SampleError(f"{who}: R2 文件中的读段被标记为 Read {info2.direction}。")
     if count == 0:
         if after_qc and sample_name:
             raise SampleError(f"样本 {sample_name} 在质量控制后没有剩余读段")
-        raise SampleError(f"{who}FASTQ 中没有读段" if who else "FASTQ 中没有读段")
-    return count
+        raise SampleError(f"{who} 的 FASTQ 中没有读段" if sample_name else "FASTQ 中没有读段")
+    if not saw_direction:
+        warnings.append(f"{who}: 标题没有读段方向标记，已按读段标识核对，无法确认 R1/R2 方向。")
+    return count, warnings
 
 
 def fastq_to_fasta_sequences(path: Path) -> list[str]:
@@ -110,6 +139,17 @@ def write_fasta(path: Path, records: list[tuple[str, str]]) -> None:
             handle.write(f">{name}\n")
             for start in range(0, len(sequence), 80):
                 handle.write(sequence[start : start + 80] + "\n")
+
+
+def concatenate_fastq(paths: list[Path], destination: Path) -> None:
+    with gzip.open(destination, "wt", encoding="ascii", newline="\n") as out:
+        for path in paths:
+            with open_text(path) as handle:
+                while True:
+                    chunk = handle.read(1024 * 1024)
+                    if not chunk:
+                        break
+                    out.write(chunk)
 
 
 def read_fasta_records(path: Path) -> list[tuple[str, str]]:

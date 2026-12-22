@@ -31,6 +31,14 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--cap3-overlap", type=int, default=CAP3_OVERLAP, help="CAP3 重叠长度下限，默认 40")
     parser.add_argument("--cap3-identity", type=int, default=CAP3_IDENTITY, help="CAP3 重叠一致性，默认 80")
     parser.add_argument("--overwrite", action="store_true", help="覆盖已有样本结果目录")
+    parser.add_argument("--header-validation", choices=("strict", "sampled", "basic"), default="strict")
+    parser.add_argument("--header-sample-size", type=int, default=10000)
+    parser.add_argument(
+        "--manual-pair",
+        action="append",
+        default=[],
+        help="手动配对，格式为 样本名,R1路径,R2路径，可重复",
+    )
     parser.add_argument("--gui", action="store_true", help="打开图形界面")
     return parser
 
@@ -51,13 +59,22 @@ def main(argv: list[str] | None = None) -> int:
         flash_max_mismatch=args.flash_max_mismatch,
         cap3_overlap=args.cap3_overlap,
         cap3_identity=args.cap3_identity,
+        header_validation=args.header_validation,
+        header_sample_size=args.header_sample_size,
     )
+    manual_pairs = []
+    for item in args.manual_pair:
+        parts = item.split(",")
+        if len(parts) != 3:
+            parser.error("--manual-pair 需要 样本名,R1路径,R2路径")
+        manual_pairs.append((parts[0], Path(parts[1]), Path(parts[2])))
     try:
         summary = run_batch(
             Path(args.input),
             Path(args.output),
             overwrite=args.overwrite,
             options=options,
+            manual_pairs=manual_pairs,
         )
     except BatchError as exc:
         print(str(exc), file=sys.stderr)

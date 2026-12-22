@@ -19,6 +19,8 @@ class AnalysisOptions:
     flash_max_mismatch: float = FLASH_MAX_MISMATCH
     cap3_overlap: int = CAP3_OVERLAP
     cap3_identity: int = CAP3_IDENTITY
+    header_validation: str = "strict"
+    header_sample_size: int = 10000
 
     def validate(self) -> None:
         if self.max_unique < 1:
@@ -31,3 +33,7 @@ class AnalysisOptions:
             raise BatchError("CAP3 重叠长度下限必须大于 20")
         if not 65 < self.cap3_identity <= 100:
             raise BatchError("CAP3 重叠一致性必须大于 65 且不超过 100")
+        if self.header_validation not in {"strict", "sampled", "basic"}:
+            raise BatchError("标题校验模式必须是 strict、sampled 或 basic")
+        if self.header_sample_size < 1:
+            raise BatchError("标题抽查条数必须大于 0")

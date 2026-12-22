@@ -6,10 +6,18 @@ from pathlib import Path
 from hiv_assemble.derep import write_derep_fasta
 from hiv_assemble.errors import BatchError, CancelledError, SampleError
 from hiv_assemble.external import run_cap3, run_fastp, run_flash
+from hiv_assemble.fastq.manifest import write_sample_manifest
+from hiv_assemble.fastq.pairing import apply_manual_pair, scan_fastq_folder
 from hiv_assemble.logging_setup import configure_batch_logging
 from hiv_assemble.options import AnalysisOptions
-from hiv_assemble.pairing import scan_input_folder
-from hiv_assemble.reads import fastq_to_fasta_sequences, read_fasta_records, validate_pair, write_fasta
+from hiv_assemble.pairing import SamplePair
+from hiv_assemble.reads import (
+    concatenate_fastq,
+    fastq_to_fasta_sequences,
+    read_fasta_records,
+    validate_pair,
+    write_fasta,
+)
 from hiv_assemble.runtime import Toolchain, detect_toolchain
 from hiv_assemble.summary import write_batch_summary
 from hiv_assemble.versions import DEFAULT_MAX_UNIQUE
@@ -25,6 +33,7 @@ def run_batch(
     cancel_event=None,
     toolchain: Toolchain | None = None,
     options: AnalysisOptions | None = None,
+    manual_pairs: list[tuple[str, Path, Path]] | None = None,
 ) -> str:
     input_dir = input_dir.resolve()
     output_dir = output_dir.resolve()
@@ -35,7 +44,10 @@ def run_batch(
         chosen.max_unique = max_unique
     chosen.validate()
 
-    scan = scan_input_folder(input_dir)
+    folder_scan = scan_fastq_folder(input_dir)
+    for sample_name, r1, r2 in manual_pairs or []:
+        apply_manual_pair(folder_scan, sample_name, r1, r2)
+    scan = _scan_from_folder(folder_scan)
     unpaired = [path.name for path in scan.unpaired_files]
     conflicts = sorted(scan.conflict_samples)
     if not scan.samples:
@@ -43,6 +55,7 @@ def run_batch(
 
     tools = toolchain or detect_toolchain()
     output_dir.mkdir(parents=True, exist_ok=True)
+    write_sample_manifest(output_dir, folder_scan)
     logger = configure_batch_logging(output_dir)
     runtime = _runtime_text(tools)
     logger.info("开始批次。系统架构：%s", tools.host_arch or "未知")
@@ -84,7 +97,7 @@ def run_batch(
         )
         try:
             reason = _run_sample(
-                sample, sample_dir, chosen, tools, progress, cancel_event, index, len(scan.samples), runtime
+                sample, sample_dir, chosen, tools, progress, cancel_event, index, len(scan.samples), runtime, logger
             )
             rows[index] = {"sample": sample.name, "status": "success", "reason": reason}
             logger.info("样本 %s 完成。%s", sample.name, reason)
@@ -107,17 +120,35 @@ def run_batch(
     return summary
 
 
-def _run_sample(sample, sample_dir, options, tools, progress, cancel_event, index, total, runtime) -> str:
+def _run_sample(sample, sample_dir, options, tools, progress, cancel_event, index, total, runtime, logger) -> str:
     _report(progress, sample.name, "核对读段", index, total, runtime)
-    validate_pair(sample.r1, sample.r2, sample_name=sample.name)
+    r1, r2 = _sample_inputs(sample, sample_dir)
+    _count, warnings = validate_pair(
+        r1,
+        r2,
+        sample_name=sample.name,
+        mode=options.header_validation,
+        sample_size=options.header_sample_size,
+        cancel_event=cancel_event,
+    )
+    for warning in warnings:
+        logger.warning("%s", warning)
 
     _report(progress, sample.name, "质量控制", index, total, runtime)
     clean_r1, clean_r2, before, after = run_fastp(
-        tools, sample.name, sample.r1, sample.r2, sample_dir, cancel_event
+        tools, sample.name, r1, r2, sample_dir, cancel_event
     )
     if after == 0:
         raise SampleError(f"样本 {sample.name} 在质量控制后没有剩余读段")
-    validate_pair(clean_r1, clean_r2, sample_name=sample.name, after_qc=True)
+    validate_pair(
+        clean_r1,
+        clean_r2,
+        sample_name=sample.name,
+        after_qc=True,
+        mode=options.header_validation,
+        sample_size=options.header_sample_size,
+        cancel_event=cancel_event,
+    )
 
     _report(progress, sample.name, "FLASH 合并", index, total, runtime)
     merged_fastq = run_flash(tools, clean_r1, clean_r2, sample_dir, cancel_event, options)
@@ -139,6 +170,36 @@ def _run_sample(sample, sample_dir, options, tools, progress, cancel_event, inde
         raise SampleError("CAP3 没有产出 contig")
     write_fasta(sample_dir / f"{sample.name}.contigs.fasta", records)
     return f"过滤前读段 {before}，过滤后读段 {after}"
+
+
+def _scan_from_folder(folder_scan) -> object:
+    from hiv_assemble.pairing import ScanResult
+
+    result = ScanResult(
+        unpaired_files=list(folder_scan.unpaired_files) + list(folder_scan.ambiguous_files) + list(folder_scan.index_files),
+        conflict_samples=dict(folder_scan.conflict_samples),
+        pairing_errors=[error for sample in folder_scan.samples for error in sample.errors] + list(folder_scan.notes),
+        folder_scan=folder_scan,
+    )
+    for sample in folder_scan.samples:
+        if sample.status == "ERROR" or not sample.pairs:
+            continue
+        first = sample.pairs[0]
+        result.samples.append(SamplePair(sample.sample, first.r1, first.r2, list(sample.pairs)))
+    result.samples.sort(key=lambda sample: sample.name)
+    return result
+
+
+def _sample_inputs(sample: SamplePair, sample_dir: Path) -> tuple[Path, Path]:
+    pairs = sample.pairs or []
+    if len(pairs) <= 1:
+        return sample.r1, sample.r2
+    ordered = sorted(pairs, key=lambda pair: (pair.lane or "", pair.chunk or ""))
+    r1 = sample_dir / f"{sample.name}.lanes_R1.fastq.gz"
+    r2 = sample_dir / f"{sample.name}.lanes_R2.fastq.gz"
+    concatenate_fastq([pair.r1 for pair in ordered], r1)
+    concatenate_fastq([pair.r2 for pair in ordered], r2)
+    return r1, r2
 
 
 def _runtime_text(tools: Toolchain) -> str:

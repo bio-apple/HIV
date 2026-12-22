@@ -29,7 +29,8 @@ class ReadTests(unittest.TestCase):
             r2 = folder / "a_R2.fastq"
             write_fastq(r1, [("@r1/1", "ACGT"), ("@r2/1", "GGGG")], gz=True)
             write_fastq(r2, [("@r1/2", "ACGT"), ("@r2/2", "CCCC")])
-            self.assertEqual(validate_pair(r1, r2), 2)
+            count, _warnings = validate_pair(r1, r2)
+            self.assertEqual(count, 2)
 
             write_fastq(r2, [("@r1/2", "ACGT")])
             with self.assertRaises(SampleError) as caught:

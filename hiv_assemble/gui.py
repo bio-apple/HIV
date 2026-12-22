@@ -7,9 +7,11 @@ from pathlib import Path
 from tkinter import filedialog, messagebox, ttk
 
 from hiv_assemble import APP_NAME, __version__
-from hiv_assemble.errors import BatchError
+from hiv_assemble.errors import BatchError, SampleError
+from hiv_assemble.fastq.pairing import apply_manual_pair, scan_fastq_folder
 from hiv_assemble.options import AnalysisOptions
 from hiv_assemble.pipeline import run_batch
+from hiv_assemble.reads import validate_pair
 from hiv_assemble.runtime import detect_toolchain
 from hiv_assemble.settings import load_settings, save_settings
 from hiv_assemble.versions import (
@@ -64,6 +66,9 @@ class App(tk.Tk):
         self.cap3_identity_var = tk.StringVar(value=str(settings.get("cap3_identity", CAP3_IDENTITY)))
         self.runtime_var = tk.StringVar(value="运行环境：尚未检测")
         self.status_var = tk.StringVar(value="就绪")
+        self.pair_summary_var = tk.StringVar(value="配对摘要：尚未扫描")
+        self.folder_scan = None
+        self.manual_pairs: list[tuple[str, Path, Path]] = []
 
         self._build()
         self._refresh_runtime()
@@ -100,11 +105,24 @@ class App(tk.Tk):
         ttk.Label(advanced, text="CAP3 重叠一致性 -p").grid(row=1, column=2, sticky="w", padx=8)
         ttk.Entry(advanced, textvariable=self.cap3_identity_var, width=10).grid(row=1, column=3, sticky="w", padx=8)
 
-        ttk.Label(frm, textvariable=self.runtime_var).grid(row=5, column=0, columnspan=3, sticky="w", **pad)
-        ttk.Label(frm, textvariable=self.status_var).grid(row=6, column=0, columnspan=3, sticky="w", **pad)
+        ttk.Label(frm, textvariable=self.pair_summary_var, wraplength=760).grid(
+            row=5, column=0, columnspan=3, sticky="w", **pad
+        )
+        columns = ("sample", "lanes", "r1", "r2", "status")
+        self.pair_table = ttk.Treeview(frm, columns=columns, show="headings", height=6)
+        self.pair_table.heading("sample", text="样本")
+        self.pair_table.heading("lanes", text="泳道数")
+        self.pair_table.heading("r1", text="R1 文件")
+        self.pair_table.heading("r2", text="R2 文件")
+        self.pair_table.heading("status", text="状态")
+        self.pair_table.grid(row=6, column=0, columnspan=3, sticky="ew", padx=10, pady=4)
+        ttk.Button(frm, text="手动配对", command=self._manual_pair).grid(row=7, column=0, sticky="w", **pad)
+
+        ttk.Label(frm, textvariable=self.runtime_var).grid(row=8, column=0, columnspan=3, sticky="w", **pad)
+        ttk.Label(frm, textvariable=self.status_var).grid(row=9, column=0, columnspan=3, sticky="w", **pad)
 
         btns = ttk.Frame(frm)
-        btns.grid(row=7, column=0, columnspan=3, sticky="w", **pad)
+        btns.grid(row=10, column=0, columnspan=3, sticky="w", **pad)
         self.start_btn = ttk.Button(btns, text="开始", command=self._start)
         self.start_btn.pack(side="left", padx=4)
         self.cancel_btn = ttk.Button(btns, text="取消", command=self._cancel, state="disabled")
@@ -112,16 +130,20 @@ class App(tk.Tk):
         ttk.Button(btns, text="打开输出目录", command=self._open_output).pack(side="left", padx=4)
         ttk.Button(btns, text="关于", command=self._about).pack(side="left", padx=4)
 
-        ttk.Label(frm, text="批次清单").grid(row=8, column=0, sticky="w", **pad)
-        self.summary = tk.Text(frm, height=16, wrap="word")
-        self.summary.grid(row=9, column=0, columnspan=3, sticky="nsew", padx=10, pady=6)
+        ttk.Label(frm, text="批次清单").grid(row=11, column=0, sticky="w", **pad)
+        self.summary = tk.Text(frm, height=10, wrap="word")
+        self.summary.grid(row=12, column=0, columnspan=3, sticky="nsew", padx=10, pady=6)
         frm.columnconfigure(1, weight=1)
-        frm.rowconfigure(9, weight=1)
+        frm.rowconfigure(12, weight=1)
+        if self.input_var.get().strip():
+            self._refresh_pairing()
 
     def _choose_input(self) -> None:
         path = filedialog.askdirectory(title="选择输入文件夹")
         if path:
             self.input_var.set(path)
+            self.manual_pairs = []
+            self._refresh_pairing()
 
     def _choose_output(self) -> None:
         path = filedialog.askdirectory(title="选择输出目录")
@@ -211,6 +233,7 @@ class App(tk.Tk):
                 progress=progress,
                 cancel_event=self.cancel_event,
                 options=options,
+                manual_pairs=list(self.manual_pairs),
             )
             save_settings(input_dir, output_dir, options)
             self.after(0, lambda: self._finish(summary, None))
@@ -245,6 +268,109 @@ class App(tk.Tk):
             os.startfile(folder)  # type: ignore[attr-defined]
         else:
             os.system(f'open "{folder}"')
+
+    def _refresh_pairing(self) -> None:
+        folder = Path(self.input_var.get().strip())
+        for row in self.pair_table.get_children():
+            self.pair_table.delete(row)
+        if not folder.is_dir():
+            self.pair_summary_var.set("配对摘要：输入文件夹不存在")
+            return
+        scan = scan_fastq_folder(folder)
+        for sample_name, r1, r2 in self.manual_pairs:
+            apply_manual_pair(scan, sample_name, r1, r2)
+        self.folder_scan = scan
+        lanes = set()
+        chunks = set()
+        libraries = 0
+        for sample in scan.samples:
+            sample_lanes = {pair.lane for pair in sample.pairs if pair.lane}
+            lanes.update((sample.sample, lane) for lane in sample_lanes)
+            chunks.update((sample.sample, pair.lane, pair.chunk) for pair in sample.pairs if pair.chunk)
+            libraries += len(sample.pairs)
+            self.pair_table.insert(
+                "",
+                "end",
+                values=(
+                    sample.sample,
+                    len(sample_lanes) or (1 if sample.pairs else 0),
+                    len(sample.r1_files),
+                    len(sample.r2_files),
+                    sample.status,
+                ),
+            )
+        missing = sum(1 for sample in scan.samples for text in sample.errors if "缺少" in text)
+        duplicates = sum(1 for sample in scan.samples for text in sample.errors if "多个" in text)
+        self.pair_summary_var.set(
+            f"配对摘要：样本 {len(scan.samples)}，双端文库 {libraries}，泳道 {len(lanes)}，"
+            f"分块 {len(chunks)}，缺少配对 {missing}，重复文件 {duplicates}，"
+            f"无法配对 {len(scan.unpaired_files)}，歧义 {len(scan.ambiguous_files)}"
+        )
+        self._validate_headers_async(scan)
+
+    def _validate_headers_async(self, scan) -> None:
+        def work():
+            notes = []
+            for sample in scan.samples:
+                if sample.status == "ERROR" or not sample.pairs:
+                    continue
+                try:
+                    for pair in sample.pairs:
+                        _count, warnings = validate_pair(pair.r1, pair.r2, sample_name=sample.sample, mode="basic")
+                        notes.extend(warnings)
+                    notes.append(f"样本 {sample.sample}: 标题校验通过")
+                except SampleError as exc:
+                    sample.status = "ERROR"
+                    notes.append(str(exc))
+            text = "；".join(notes[:6]) if notes else "没有可校验的双端文件"
+
+            def show():
+                if self.folder_scan is scan:
+                    self.pair_summary_var.set(self.pair_summary_var.get() + "。标题校验：" + text)
+                    for item, sample in zip(self.pair_table.get_children(), scan.samples):
+                        values = list(self.pair_table.item(item, "values"))
+                        values[-1] = sample.status
+                        self.pair_table.item(item, values=values)
+
+            self.after(0, show)
+
+        threading.Thread(target=work, daemon=True).start()
+
+    def _manual_pair(self) -> None:
+        folder = Path(self.input_var.get().strip())
+        if not folder.is_dir():
+            messagebox.showerror(APP_NAME, "请先选择输入文件夹")
+            return
+        dialog = tk.Toplevel(self)
+        dialog.title("手动配对")
+        sample_var = tk.StringVar()
+        r1_var = tk.StringVar()
+        r2_var = tk.StringVar()
+        files = sorted(path.name for path in folder.iterdir() if path.is_file())
+        ttk.Label(dialog, text="样本名").grid(row=0, column=0, padx=8, pady=4)
+        ttk.Entry(dialog, textvariable=sample_var, width=40).grid(row=0, column=1, padx=8, pady=4)
+        ttk.Label(dialog, text="R1 文件").grid(row=1, column=0, padx=8, pady=4)
+        ttk.Combobox(dialog, textvariable=r1_var, values=files, width=38).grid(row=1, column=1, padx=8, pady=4)
+        ttk.Label(dialog, text="R2 文件").grid(row=2, column=0, padx=8, pady=4)
+        ttk.Combobox(dialog, textvariable=r2_var, values=files, width=38).grid(row=2, column=1, padx=8, pady=4)
+
+        def confirm():
+            sample = sample_var.get().strip()
+            r1 = folder / r1_var.get().strip()
+            r2 = folder / r2_var.get().strip()
+            if not sample or not r1.is_file() or not r2.is_file():
+                messagebox.showerror(APP_NAME, "请填写样本名并选择 R1 和 R2 文件")
+                return
+            try:
+                validate_pair(r1, r2, sample_name=sample, mode="strict")
+            except SampleError as exc:
+                messagebox.showerror(APP_NAME, str(exc))
+                return
+            self.manual_pairs.append((sample, r1, r2))
+            dialog.destroy()
+            self._refresh_pairing()
+
+        ttk.Button(dialog, text="确认", command=confirm).grid(row=3, column=1, sticky="e", padx=8, pady=8)
 
     def _about(self) -> None:
         messagebox.showinfo("关于", ABOUT_TEXT + f"\n版本 {__version__}")
