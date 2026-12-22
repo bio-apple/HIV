@@ -60,7 +60,7 @@ class App(tk.Tk):
     def __init__(self) -> None:
         super().__init__()
         self.title(APP_NAME)
-        self.geometry("820x740")
+        self.geometry("820x770")
         self.cancel_event = threading.Event()
         self.worker: threading.Thread | None = None
         settings = load_settings()
@@ -118,6 +118,11 @@ class App(tk.Tk):
         ttk.Entry(advanced, textvariable=self.forward_primer_var, width=28).grid(row=2, column=1, sticky="w", padx=8)
         ttk.Label(advanced, text="反向引物").grid(row=2, column=2, sticky="w", padx=8)
         ttk.Entry(advanced, textvariable=self.reverse_primer_var, width=28).grid(row=2, column=3, sticky="w", padx=8)
+        ttk.Label(
+            advanced,
+            text="两条引物必须同时填写；都不填则跳过去引物。",
+            wraplength=720,
+        ).grid(row=3, column=0, columnspan=4, sticky="w", padx=8, pady=4)
 
         ttk.Label(frm, textvariable=self.pair_summary_var, wraplength=760).grid(
             row=5, column=0, columnspan=3, sticky="w", **pad
