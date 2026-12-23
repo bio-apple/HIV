@@ -30,7 +30,7 @@ def build_parser() -> argparse.ArgumentParser:
         help="FLASH 最大错配比例，默认 0",
     )
     parser.add_argument("--cap3-overlap", type=int, default=CAP3_OVERLAP, help="CAP3 重叠长度下限，默认 40")
-    parser.add_argument("--cap3-identity", type=int, default=CAP3_IDENTITY, help="CAP3 重叠一致性，默认 80")
+    parser.add_argument("--cap3-identity", type=int, default=CAP3_IDENTITY, help="CAP3 重叠一致性，默认 100")
     parser.add_argument("--overwrite", action="store_true", help="覆盖已有样本结果目录")
     parser.add_argument("--header-validation", choices=("strict", "sampled", "basic"), default="strict")
     parser.add_argument("--header-sample-size", type=int, default=10000)

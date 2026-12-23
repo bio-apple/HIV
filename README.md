@@ -14,14 +14,14 @@
 6. 去冗余：只保留合并读段，转为大写 FASTA，去掉短于 500 bp 的序列，再用 cd-hit-est 去冗余。全长完全相同的序列会合并；较短序列若整段碱基与较长序列中某一连续片段完全相同，也并入较长序列。反向互补序列，以及反向互补后整段落在较长序列中的较短序列，合并到同一个 cluster。
 7. 组装：把 cd-hit-est 输出的 FASTA 交给 CAP3 做 de novo 组装。主交付物为 `{样本名}.contigs.fasta`。每个样本目录还会保留清洁读段、`flash.extendedFrags.fastq`、`cd-hit-est.fasta`、`{样本名}.fastp.html`、`{样本名}.fastp.json`、`{样本名}.fastp2.html`、`{样本名}.fastp2.json` 和各步骤日志。去引物后还会保留 `{样本名}.primer_R1.fastq.gz`、`{样本名}.primer_R2.fastq.gz`、`{样本名}.cutadapt.json`、`cutadapt.log` 和 `primer.log`。
 
-FLASH 默认最小重叠为 10，最大错配比例为 0。CAP3 默认重叠长度下限为 40，重叠一致性为 80。去冗余后序列上限默认为 20000。这些值可在命令行和图形界面的高级设置中修改。超过上限的样本会在去冗余后停止，不会截断或抽样。
+FLASH 默认最小重叠为 10，最大错配比例为 0。CAP3 默认重叠长度下限为 40，重叠一致性为 100。去冗余后序列上限默认为 20000。这些值可在命令行和图形界面的高级设置中修改。超过上限的样本会在去冗余后停止，不会截断或抽样。
 
 ## 开发环境运行
 
 ```bash
 python3 -m hiv_assemble --gui
 python3 -m hiv_assemble --input /path/to/fastq --output /path/to/out
-python3 -m hiv_assemble --input /path/to/fastq --output /path/to/out --flash-min-overlap 10 --flash-max-mismatch 0 --cap3-overlap 40 --cap3-identity 80 --max-unique 20000
+python3 -m hiv_assemble --input /path/to/fastq --output /path/to/out --flash-min-overlap 10 --flash-max-mismatch 0 --cap3-overlap 40 --cap3-identity 100 --max-unique 20000
 python3 -m hiv_assemble --input /path/to/fastq --output /path/to/out --forward-primer ACGTACGTAC --reverse-primer TGCATGCATG
 python3 -m hiv_assemble --input /path/to/fastq --output /path/to/out --primers-config /path/to/primers.ini
 ```
