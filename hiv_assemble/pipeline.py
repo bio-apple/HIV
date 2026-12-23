@@ -23,7 +23,7 @@ from hiv_assemble.reads import (
     write_fasta,
 )
 from hiv_assemble.runtime import Toolchain, detect_toolchain
-from hiv_assemble.summary import write_batch_summary
+from hiv_assemble.summary import empty_qc, write_batch_qc_summary, write_batch_summary, write_sample_summary
 from hiv_assemble.versions import DEFAULT_MAX_UNIQUE, MERGED_MIN_LENGTH
 
 
@@ -87,7 +87,12 @@ def run_batch(
             if not allow and confirm_overwrite is not None:
                 allow = bool(confirm_overwrite(sample.name))
             if not allow:
-                rows[index] = {"sample": sample.name, "status": "skipped", "reason": "结果目录已存在，未覆盖"}
+                rows[index] = {
+                    "sample": sample.name,
+                    "status": "skipped",
+                    "reason": "结果目录已存在，未覆盖",
+                    "note": "结果目录已存在，未覆盖",
+                }
                 logger.info("跳过样本 %s：结果目录已存在，未覆盖", sample.name)
                 continue
             shutil.rmtree(sample_dir)
@@ -103,32 +108,46 @@ def run_batch(
             ),
             encoding="utf-8",
         )
+        qc = empty_qc()
         try:
             reason = _run_sample(
-                sample, sample_dir, chosen, tools, progress, cancel_event, index, len(scan.samples), runtime, logger
+                sample,
+                sample_dir,
+                chosen,
+                tools,
+                progress,
+                cancel_event,
+                index,
+                len(scan.samples),
+                runtime,
+                logger,
+                qc,
             )
-            rows[index] = {"sample": sample.name, "status": "success", "reason": reason}
+            rows[index] = _qc_row(sample.name, "success", reason, qc, "；".join(qc["warnings"]))
             logger.info("样本 %s 完成。%s", sample.name, reason)
         except CancelledError:
-            rows[index] = {"sample": sample.name, "status": "failed", "reason": "用户取消"}
+            rows[index] = _qc_row(sample.name, "failed", "用户取消", qc, "用户取消")
             logger.error("样本 %s 用户取消", sample.name)
+            write_sample_summary(sample_dir / "sample_summary.tsv", rows[index])
             _mark_remaining_cancelled(rows, index + 1)
             break
         except SampleError as exc:
-            rows[index] = {"sample": sample.name, "status": "failed", "reason": str(exc)}
+            rows[index] = _qc_row(sample.name, "failed", str(exc), qc, str(exc))
             logger.error("%s", exc)
         except Exception as exc:  # noqa: BLE001
             message = f"样本 {sample.name} 出现未预期错误: {exc}"
-            rows[index] = {"sample": sample.name, "status": "failed", "reason": message}
+            rows[index] = _qc_row(sample.name, "failed", message, qc, message)
             logger.error("%s", message)
+        write_sample_summary(sample_dir / "sample_summary.tsv", rows[index])
 
     summary = write_batch_summary(output_dir / "batch_summary.txt", rows, unpaired, conflicts)
+    write_batch_qc_summary(output_dir / "batch_summary.tsv", rows)
     logger.info("批次结束")
     _report(progress, "", "完成", len(scan.samples), len(scan.samples), runtime)
     return summary
 
 
-def _run_sample(sample, sample_dir, options, tools, progress, cancel_event, index, total, runtime, logger) -> str:
+def _run_sample(sample, sample_dir, options, tools, progress, cancel_event, index, total, runtime, logger, qc) -> str:
     _report(progress, sample.name, "核对读段", index, total, runtime)
     r1, r2 = _sample_inputs(sample, sample_dir)
     _count, warnings = validate_pair(
@@ -139,16 +158,22 @@ def _run_sample(sample, sample_dir, options, tools, progress, cancel_event, inde
         sample_size=options.header_sample_size,
         cancel_event=cancel_event,
     )
-    for warning in warnings:
-        logger.warning("%s", warning)
+    _record_warnings(qc, warnings, logger)
 
     _report(progress, sample.name, "质量控制", index, total, runtime)
     clean_r1, clean_r2, before, after = run_fastp(
         tools, sample.name, r1, r2, sample_dir, cancel_event
     )
-    if after == 0:
+    if before % 2:
+        if after is not None:
+            qc["clean_reads"] = after
+        raise SampleError(f"样本 {sample.name} 的过滤前总读段数 {before} 不是偶数，无法计为读段对")
+    qc["raw_pairs"] = before // 2
+    if after is not None:
+        qc["clean_reads"] = after
+    if after is None or after == 0:
         raise SampleError(f"样本 {sample.name} 在质量控制后没有剩余读段")
-    validate_pair(
+    _count, warnings = validate_pair(
         clean_r1,
         clean_r2,
         sample_name=sample.name,
@@ -157,6 +182,7 @@ def _run_sample(sample, sample_dir, options, tools, progress, cancel_event, inde
         sample_size=options.header_sample_size,
         cancel_event=cancel_event,
     )
+    _record_warnings(qc, warnings, logger)
 
     merge_r1, merge_r2 = clean_r1, clean_r2
     primer_note = ""
@@ -171,6 +197,7 @@ def _run_sample(sample, sample_dir, options, tools, progress, cancel_event, inde
             options.primer_pairs,
             cancel_event,
         )
+        qc["primer_pairs"] = kept
         pair_lines = "".join(
             f"pair{index} forward {forward} reverse {reverse}\n"
             for index, (forward, reverse) in enumerate(options.primer_pairs, start=1)
@@ -188,7 +215,7 @@ def _run_sample(sample, sample_dir, options, tools, progress, cancel_event, inde
         logger.info("样本 %s 去引物后保留 %s 对，丢掉 %s 对", sample.name, kept, dropped)
         if kept == 0:
             raise SampleError(f"样本 {sample.name} 在去引物后没有剩余读段")
-        validate_pair(
+        _count, warnings = validate_pair(
             merge_r1,
             merge_r2,
             sample_name=sample.name,
@@ -197,11 +224,13 @@ def _run_sample(sample, sample_dir, options, tools, progress, cancel_event, inde
             sample_size=options.header_sample_size,
             cancel_event=cancel_event,
         )
+        _record_warnings(qc, warnings, logger)
         primer_note = f"，去引物后读段对 {kept}"
 
     _report(progress, sample.name, "FLASH 合并", index, total, runtime)
     merged_fastq = run_flash(tools, merge_r1, merge_r2, sample_dir, cancel_event, options)
     sequences = fastq_to_fasta_sequences(merged_fastq)
+    qc["merged"] = len(sequences)
     if not sequences:
         raise SampleError("FLASH 没有合并出任何读段")
 
@@ -216,6 +245,7 @@ def _run_sample(sample, sample_dir, options, tools, progress, cancel_event, inde
     _report(progress, sample.name, "去冗余", index, total, runtime)
     unique_fasta = run_cdhit_est(tools, cdhit_fasta, sample_dir, cancel_event)
     records = read_fasta_records(unique_fasta)
+    qc["unique"] = len(records)
     if not records:
         raise SampleError("cd-hit-est 没有留下任何序列")
 
@@ -227,6 +257,7 @@ def _run_sample(sample, sample_dir, options, tools, progress, cancel_event, inde
         cap3_input,
         options.min_cluster_count,
     )
+    qc["filtered"] = len(records)
     if not records:
         raise SampleError(f"没有代表序列达到 cluster 最小计数 {options.min_cluster_count}")
     if len(records) > options.max_unique:
@@ -238,6 +269,7 @@ def _run_sample(sample, sample_dir, options, tools, progress, cancel_event, inde
     cap3_contigs = run_cap3(tools, cap3_input, sample_dir, cancel_event, options)
     records = read_fasta_records(cap3_contigs)
     if not records:
+        qc["contigs"] = 0
         raise SampleError("CAP3 没有产出 contig")
     records = annotate_contig_counts(
         cap3_contigs,
@@ -245,6 +277,7 @@ def _run_sample(sample, sample_dir, options, tools, progress, cancel_event, inde
         cap3_input,
     )
     write_fasta(sample_dir / f"{sample.name}.contigs.fasta", records)
+    qc["contigs"] = len(records)
     return f"过滤前读段 {before}，过滤后读段 {after}{primer_note}"
 
 
@@ -282,11 +315,25 @@ def _runtime_text(tools: Toolchain) -> str:
     return f"FLASH {tools.flash}；fastp {tools.fastp_label}；CAP3 {tools.cap3_label}"
 
 
+def _qc_row(sample: str, status: str, reason: str, qc: dict, note: str) -> dict:
+    row = {"sample": sample, "status": status, "reason": reason, "note": note}
+    row.update({key: qc.get(key) for key in empty_qc() if key != "warnings"})
+    return row
+
+
+def _record_warnings(qc: dict, warnings: list[str], logger) -> None:
+    for warning in warnings:
+        logger.warning("%s", warning)
+        if warning not in qc["warnings"]:
+            qc["warnings"].append(warning)
+
+
 def _mark_remaining_cancelled(rows: list[dict], start: int) -> None:
     for row in rows[start:]:
         if row["status"] == "pending":
             row["status"] = "pending"
             row["reason"] = "未运行"
+            row["note"] = "未运行"
 
 
 def _empty_batch_message(unpaired: list[str], conflicts: list[str]) -> str:

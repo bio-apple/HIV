@@ -55,7 +55,7 @@ def run_fastp(
     r2: Path,
     sample_dir: Path,
     cancel_event,
-) -> tuple[Path, Path, int, int]:
+) -> tuple[Path, Path, int, int | None]:
     clean_r1 = sample_dir / f"{sample_name}.clean_R1.fastq.gz"
     clean_r2 = sample_dir / f"{sample_name}.clean_R2.fastq.gz"
     before, after = _run_fastp_pass(
@@ -71,7 +71,7 @@ def run_fastp(
         cancel_event,
     )
     if after == 0:
-        return clean_r1, clean_r2, before, after
+        return clean_r1, clean_r2, before, None
 
     round2_r1 = sample_dir / f"{sample_name}.fastp2_R1.fastq.gz"
     round2_r2 = sample_dir / f"{sample_name}.fastp2_R2.fastq.gz"

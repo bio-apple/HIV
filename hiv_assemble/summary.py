@@ -1,6 +1,39 @@
 from __future__ import annotations
 
+import csv
 from pathlib import Path
+
+QC_COLUMNS = (
+    ("sample", "样本名"),
+    ("raw_pairs", "原始读段对"),
+    ("clean_reads", "清洁读段"),
+    ("primer_pairs", "去引物保留读段对"),
+    ("merged", "合并读段"),
+    ("unique", "去冗余序列"),
+    ("filtered", "筛选后序列"),
+    ("contigs", "contig 数"),
+    ("status_text", "状态"),
+    ("note", "说明"),
+)
+STATUS_TEXT = {
+    "success": "成功",
+    "failed": "失败",
+    "skipped": "跳过",
+    "pending": "未运行",
+}
+COUNT_KEYS = (
+    "raw_pairs",
+    "clean_reads",
+    "primer_pairs",
+    "merged",
+    "unique",
+    "filtered",
+    "contigs",
+)
+
+
+def empty_qc() -> dict:
+    return {key: None for key in COUNT_KEYS} | {"warnings": []}
 
 
 def write_batch_summary(path: Path, rows: list[dict], unpaired: list[str], conflicts: list[str]) -> str:
@@ -36,3 +69,37 @@ def write_batch_summary(path: Path, rows: list[dict], unpaired: list[str], confl
     text = "\n".join(lines) + "\n"
     path.write_text(text, encoding="utf-8")
     return text
+
+
+def write_sample_summary(path: Path, row: dict) -> None:
+    write_qc_table(path, [row])
+
+
+def write_batch_qc_summary(path: Path, rows: list[dict]) -> None:
+    write_qc_table(path, rows)
+
+
+def write_qc_table(path: Path, rows: list[dict]) -> None:
+    with path.open("w", encoding="utf-8-sig", newline="") as handle:
+        writer = csv.writer(handle, delimiter="\t", lineterminator="\n")
+        writer.writerow([title for _key, title in QC_COLUMNS])
+        for row in rows:
+            writer.writerow([_cell(row, key) for key, _title in QC_COLUMNS])
+
+
+def read_qc_table(path: Path) -> list[list[str]]:
+    with path.open("r", encoding="utf-8-sig", newline="") as handle:
+        return [list(row) for row in csv.reader(handle, delimiter="\t")]
+
+
+def _cell(row: dict, key: str) -> str:
+    if key == "status_text":
+        return STATUS_TEXT.get(row.get("status", ""), "")
+    if key == "note":
+        return str(row.get("note") or "")
+    if key == "sample":
+        return str(row.get("sample") or "")
+    value = row.get(key)
+    if value is None:
+        return ""
+    return str(value)

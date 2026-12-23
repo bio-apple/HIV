@@ -20,6 +20,7 @@ from hiv_assemble.options import AnalysisOptions
 from hiv_assemble.pipeline import run_batch
 from hiv_assemble.reads import validate_pair
 from hiv_assemble.runtime import detect_toolchain
+from hiv_assemble.summary import QC_COLUMNS, read_qc_table
 from hiv_assemble.primer_config import ensure_primer_config, load_primer_config, save_primer_config
 from hiv_assemble.settings import load_settings, save_settings
 from hiv_assemble.versions import (
@@ -104,7 +105,7 @@ class App(_BaseTk):
     def __init__(self) -> None:
         super().__init__()
         self.title(APP_NAME)
-        self.geometry("860x920")
+        self.geometry("1180x980")
         self.cancel_event = threading.Event()
         self.worker: threading.Thread | None = None
         settings = load_settings()
@@ -144,6 +145,7 @@ class App(_BaseTk):
         self._sample_started_at: float | None = None
         self._current_sample = ""
         self._timer_job: str | None = None
+        self._output_dir = ""
 
         self._build()
         self._refresh_runtime()
@@ -238,10 +240,37 @@ class App(_BaseTk):
         ttk.Button(btns, text="关于", command=self._about).pack(side="left", padx=4)
 
         ttk.Label(frm, text="批次清单").grid(row=9, column=0, sticky="w", **pad)
-        self.summary = tk.Text(frm, height=10, wrap="word")
+        self.summary = tk.Text(frm, height=8, wrap="word")
         self.summary.grid(row=10, column=0, columnspan=3, sticky="nsew", padx=10, pady=6)
+        ttk.Label(frm, text="批次质控汇总").grid(row=11, column=0, sticky="w", **pad)
+        qc_frame = ttk.Frame(frm)
+        qc_frame.grid(row=12, column=0, columnspan=3, sticky="nsew", padx=10, pady=6)
+        qc_columns = tuple(key for key, _title in QC_COLUMNS)
+        self.qc_table = ttk.Treeview(qc_frame, columns=qc_columns, show="headings", height=6)
+        qc_widths = {
+            "sample": 110,
+            "raw_pairs": 90,
+            "clean_reads": 80,
+            "primer_pairs": 130,
+            "merged": 80,
+            "unique": 90,
+            "filtered": 90,
+            "contigs": 80,
+            "status_text": 70,
+            "note": 260,
+        }
+        for key, title in QC_COLUMNS:
+            self.qc_table.heading(key, text=title)
+            self.qc_table.column(key, width=qc_widths[key], stretch=False)
+        qc_scroll = ttk.Scrollbar(qc_frame, orient="horizontal", command=self.qc_table.xview)
+        self.qc_table.configure(xscrollcommand=qc_scroll.set)
+        self.qc_table.grid(row=0, column=0, sticky="nsew")
+        qc_scroll.grid(row=1, column=0, sticky="ew")
+        qc_frame.columnconfigure(0, weight=1)
+        qc_frame.rowconfigure(0, weight=1)
         frm.columnconfigure(1, weight=1)
         frm.rowconfigure(10, weight=1)
+        frm.rowconfigure(12, weight=1)
         if self.input_var.get().strip():
             self._refresh_pairing()
 
@@ -332,6 +361,8 @@ class App(_BaseTk):
         self.start_btn.configure(state="disabled")
         self.cancel_btn.configure(state="normal")
         self.summary.delete("1.0", "end")
+        self._clear_qc_table()
+        self._output_dir = output_dir
         self._batch_running = True
         self._batch_started_at = time.monotonic()
         self._sample_started_at = None
@@ -428,6 +459,20 @@ class App(_BaseTk):
         self.status_var.set("完成")
         self.summary.delete("1.0", "end")
         self.summary.insert("1.0", summary)
+        self._show_qc_table()
+
+    def _clear_qc_table(self) -> None:
+        for row in self.qc_table.get_children():
+            self.qc_table.delete(row)
+
+    def _show_qc_table(self) -> None:
+        self._clear_qc_table()
+        path = Path(getattr(self, "_output_dir", "")) / "batch_summary.tsv"
+        if not path.is_file():
+            return
+        rows = read_qc_table(path)
+        for row in rows[1:]:
+            self.qc_table.insert("", "end", values=row)
 
     def _primer_hint(self) -> str:
         if len(self.primer_pairs) > 1:

@@ -1,7 +1,9 @@
+import csv
 import os
 import random
 import stat
 import tempfile
+import threading
 import unittest
 from pathlib import Path
 
@@ -217,6 +219,9 @@ class PipelineTests(unittest.TestCase):
             self.assertTrue((out / "P1" / "cutadapt.log").exists())
             self.assertTrue((out / "P1" / "P1.cutadapt.json").exists())
             self.assertIn("去引物后读段对 1", summary)
+            primer_row = _read_tsv(out / "P1" / "sample_summary.tsv")[0]
+            self.assertEqual(primer_row["去引物保留读段对"], "1")
+            self.assertEqual(primer_row["状态"], "成功")
             log = (out / "P1" / "primer.log").read_text(encoding="utf-8")
             self.assertIn("tool cutadapt", log)
             self.assertIn("kept_pairs 1", log)
@@ -251,6 +256,176 @@ class PipelineTests(unittest.TestCase):
             )
             self.assertIn("失败:", summary)
             self.assertIn("筛选后序列条数为 2，超过上限 1", summary)
+            rows = _read_tsv(out / "LIM" / "sample_summary.tsv")
+            self.assertEqual(rows[0]["筛选后序列"], "2")
+            self.assertEqual(rows[0]["contig 数"], "")
+            self.assertEqual(rows[0]["状态"], "失败")
+
+    def test_qc_summaries_for_success_failure_and_skip(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            inp = root / "in"
+            out = root / "out"
+            inp.mkdir()
+            write_pair(inp, "B_ok")
+            write_pair(inp, "A_bad", overlap=False)
+            (inp / "Sample1_R1.fastq").write_text(
+                "@Sample1/1\nACGT\n+\nIIII\n@Sample1b/1\nACGT\n+\nIIII\n",
+                encoding="ascii",
+            )
+            (inp / "Sample1_R2.fastq").write_text("@Sample1/2\nACGT\n+\nIIII\n", encoding="ascii")
+
+            run_batch(inp, out, toolchain=self.toolchain(), options=AnalysisOptions(min_cluster_count=1))
+            batch_path = out / "batch_summary.tsv"
+            self.assertTrue(batch_path.read_bytes().startswith(b"\xef\xbb\xbf"))
+            batch_rows = {row["样本名"]: row for row in _read_tsv(batch_path)}
+            ok = batch_rows["B_ok"]
+            self.assertEqual(ok["原始读段对"], "2")
+            self.assertEqual(ok["清洁读段"], "4")
+            self.assertEqual(ok["去引物保留读段对"], "")
+            self.assertEqual(ok["合并读段"], "2")
+            self.assertEqual(ok["去冗余序列"], "1")
+            self.assertEqual(ok["筛选后序列"], "1")
+            self.assertEqual(ok["contig 数"], "1")
+            self.assertEqual(ok["状态"], "成功")
+            self.assertEqual(ok["说明"], "")
+            self.assertEqual(_read_tsv(out / "B_ok" / "sample_summary.tsv")[0], ok)
+
+            bad = batch_rows["A_bad"]
+            self.assertEqual(bad["原始读段对"], "2")
+            self.assertEqual(bad["清洁读段"], "4")
+            self.assertEqual(bad["合并读段"], "0")
+            self.assertEqual(bad["去冗余序列"], "")
+            self.assertEqual(bad["状态"], "失败")
+            self.assertIn("FLASH 没有合并出任何读段", bad["说明"])
+
+            failed = batch_rows["Sample1"]
+            self.assertEqual(failed["原始读段对"], "")
+            self.assertEqual(failed["清洁读段"], "")
+            self.assertEqual(failed["状态"], "失败")
+            self.assertIn("行数不匹配", failed["说明"])
+            self.assertTrue((out / "Sample1" / "sample_summary.tsv").exists())
+
+            run_batch(
+                inp,
+                out,
+                overwrite=False,
+                toolchain=self.toolchain(),
+                options=AnalysisOptions(min_cluster_count=1),
+            )
+            skipped = {row["样本名"]: row for row in _read_tsv(out / "batch_summary.tsv")}
+            self.assertEqual(skipped["B_ok"]["状态"], "跳过")
+            self.assertEqual(skipped["B_ok"]["原始读段对"], "")
+            self.assertEqual(skipped["B_ok"]["说明"], "结果目录已存在，未覆盖")
+            self.assertEqual(_read_tsv(out / "B_ok" / "sample_summary.tsv")[0]["状态"], "成功")
+
+    def test_default_count_filter_writes_zero_filtered(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            inp = root / "in"
+            out = root / "out"
+            inp.mkdir()
+            write_pair(inp, "LOW")
+            run_batch(inp, out, toolchain=self.toolchain())
+            row = _read_tsv(out / "LOW" / "sample_summary.tsv")[0]
+            self.assertEqual(row["去冗余序列"], "1")
+            self.assertEqual(row["筛选后序列"], "0")
+            self.assertEqual(row["contig 数"], "")
+            self.assertEqual(row["状态"], "失败")
+
+    def test_header_warning_goes_to_note(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            inp = root / "in"
+            out = root / "out"
+            inp.mkdir()
+            fragment = _fragment()
+            right = _revcomp(fragment)
+            (inp / "WARN_R1.fastq").write_text(
+                f"@WARN1\n{fragment}\n+\n{'I'*len(fragment)}\n@WARN2\n{fragment}\n+\n{'I'*len(fragment)}\n",
+                encoding="ascii",
+            )
+            (inp / "WARN_R2.fastq").write_text(
+                f"@WARN1\n{right}\n+\n{'I'*len(right)}\n@WARN2\n{right}\n+\n{'I'*len(right)}\n",
+                encoding="ascii",
+            )
+            run_batch(inp, out, toolchain=self.toolchain(), options=AnalysisOptions(min_cluster_count=1))
+            row = _read_tsv(out / "WARN" / "sample_summary.tsv")[0]
+            self.assertEqual(row["状态"], "成功")
+            self.assertIn("无法确认 R1/R2 方向", row["说明"])
+
+    def test_odd_raw_reads_fail(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            inp = root / "in"
+            out = root / "out"
+            inp.mkdir()
+            write_pair(inp, "ODD")
+            fake = root / "odd_fastp.py"
+            fake.write_text(
+                "#!/usr/bin/env python3\n"
+                "import json, sys\n"
+                "from pathlib import Path\n"
+                "args = sys.argv[1:]\n"
+                "values = {}\n"
+                "i = 0\n"
+                "while i < len(args):\n"
+                "    if args[i] in {'-i','-I','-o','-O','-h','-j'} and i + 1 < len(args):\n"
+                "        values[args[i]] = args[i+1]; i += 2; continue\n"
+                "    i += 1\n"
+                "Path(values['-o']).write_bytes(Path(values['-i']).read_bytes())\n"
+                "Path(values['-O']).write_bytes(Path(values['-I']).read_bytes())\n"
+                "Path(values['-h']).write_text('ok\\n', encoding='utf-8')\n"
+                "Path(values['-j']).write_text(json.dumps({'summary': {'before_filtering': {'total_reads': 3}, 'after_filtering': {'total_reads': 4}}}), encoding='utf-8')\n",
+                encoding="utf-8",
+            )
+            fake.chmod(fake.stat().st_mode | stat.S_IEXEC)
+            tools = self.toolchain()
+            tools.fastp_command = ["python3", str(fake)]
+            run_batch(inp, out, toolchain=tools, options=AnalysisOptions(min_cluster_count=1))
+            row = _read_tsv(out / "ODD" / "sample_summary.tsv")[0]
+            self.assertEqual(row["原始读段对"], "")
+            self.assertEqual(row["清洁读段"], "4")
+            self.assertEqual(row["状态"], "失败")
+            self.assertIn("不是偶数", row["说明"])
+
+    def test_cancel_writes_partial_and_pending_rows(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            inp = root / "in"
+            out = root / "out"
+            inp.mkdir()
+            write_pair(inp, "A_ok")
+            write_pair(inp, "B_stop")
+            write_pair(inp, "C_wait")
+            cancel = threading.Event()
+
+            def progress(sample, step, index, total, runtime):
+                if sample == "B_stop" and step == "准备":
+                    cancel.set()
+
+            run_batch(
+                inp,
+                out,
+                toolchain=self.toolchain(),
+                options=AnalysisOptions(min_cluster_count=1),
+                progress=progress,
+                cancel_event=cancel,
+            )
+            rows = {row["样本名"]: row for row in _read_tsv(out / "batch_summary.tsv")}
+            self.assertEqual(rows["A_ok"]["状态"], "成功")
+            self.assertEqual(rows["B_stop"]["状态"], "失败")
+            self.assertEqual(rows["B_stop"]["说明"], "用户取消")
+            self.assertEqual(rows["B_stop"]["原始读段对"], "")
+            self.assertTrue((out / "B_stop" / "sample_summary.tsv").exists())
+            self.assertEqual(rows["C_wait"]["状态"], "未运行")
+            self.assertEqual(rows["C_wait"]["说明"], "未运行")
+            self.assertFalse((out / "C_wait").exists())
+
+
+def _read_tsv(path: Path) -> list[dict[str, str]]:
+    with path.open("r", encoding="utf-8-sig", newline="") as handle:
+        return list(csv.DictReader(handle, delimiter="\t"))
 
 
 if __name__ == "__main__":
