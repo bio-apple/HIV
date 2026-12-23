@@ -149,6 +149,19 @@ def format_elapsed(seconds: float) -> str:
     return f"{minutes:02d}:{secs:02d}"
 
 
+def format_runtime_summary(tools) -> str:
+    modes = {"local": "本机", "wsl": "WSL", "windows": "Windows", "cygwin": "Cygwin"}
+    fastp_mode = modes.get(tools.fastp_mode, tools.fastp_mode)
+    cap3_mode = modes.get(tools.cap3_mode, tools.cap3_mode)
+    return (
+        f"运行环境：{tools.host_arch or '未知'}；FLASH {tools.flash_version}；"
+        f"fastp {tools.fastp_version}（{fastp_mode}）；"
+        f"cutadapt {tools.cutadapt_version}；"
+        f"cd-hit-est {tools.cdhit_version}；"
+        f"CAP3 {tools.cap3_version}（{cap3_mode}）"
+    )
+
+
 def fastq_filetypes() -> list[tuple[str, str]]:
     # Tk on macOS maps each pattern through UTType.typeWithFilenameExtension:.
     # Compound suffixes such as fastq.gz become nil and abort the process.
@@ -275,6 +288,8 @@ class App(_BaseTk):
         style.configure("TLabelframe.Label", background=COLOR_SURFACE, foreground=COLOR_TEXT, font=self._font(12, "bold"))
         style.configure("TButton", font=self._font(12), padding=(SPACE_MD, SPACE_SM))
         style.configure("Primary.TButton", font=self._font(12, "bold"), padding=(SPACE_LG, SPACE_SM))
+        style.configure("Danger.TButton", font=self._font(12), padding=(SPACE_MD, SPACE_SM), foreground=COLOR_DANGER)
+        style.map("Danger.TButton", foreground=[("disabled", COLOR_MUTED), ("active", COLOR_DANGER_ACTIVE)])
         style.configure("TEntry", font=self._font(12), padding=SPACE_XS)
         style.configure("TCombobox", font=self._font(12), padding=SPACE_XS)
         style.configure("Treeview", font=self._font(11), rowheight=26, background=COLOR_SURFACE, fieldbackground=COLOR_SURFACE)
@@ -367,11 +382,16 @@ class App(_BaseTk):
         self.pair_empty_label = ttk.Label(pairing, textvariable=self.pair_empty_var, style="Hint.TLabel")
         self.pair_empty_label.grid(row=2, column=0, columnspan=2, sticky="w", pady=(SPACE_SM, 0))
         pair_actions = ttk.Frame(pairing, style="Surface.TFrame")
-        pair_actions.grid(row=3, column=0, sticky="w", pady=(SPACE_SM, 0))
+        pair_actions.grid(row=3, column=0, columnspan=2, sticky="ew", pady=(SPACE_SM, 0))
         self.manual_pair_btn = ttk.Button(pair_actions, text="手动配对", command=self._manual_pair)
         self.manual_pair_btn.pack(side="left")
-        self.delete_sample_btn = ttk.Button(pair_actions, text="删除样本", command=self._delete_samples)
-        self.delete_sample_btn.pack(side="left", padx=(SPACE_SM, 0))
+        self.delete_sample_btn = ttk.Button(
+            pair_actions,
+            text="删除样本",
+            command=self._delete_samples,
+            style="Danger.TButton",
+        )
+        self.delete_sample_btn.pack(side="right")
         pairing.columnconfigure(0, weight=1)
 
         advanced = ttk.LabelFrame(frm, text="高级设置", padding=SPACE_MD)
@@ -434,7 +454,25 @@ class App(_BaseTk):
         run.pack(fill="x", padx=SPACE_LG, pady=(0, SPACE_MD))
         btns = ttk.Frame(run, style="Surface.TFrame")
         btns.grid(row=0, column=0, sticky="ew")
-        self.start_btn = ttk.Button(btns, text="开始", command=self._start, style="Primary.TButton")
+        self.start_btn = tk.Button(
+            btns,
+            text="开始",
+            command=self._start,
+            font=self._font(12, "bold"),
+            bg=COLOR_ACCENT,
+            fg="#FFFFFF",
+            activebackground=COLOR_ACCENT_ACTIVE,
+            activeforeground="#FFFFFF",
+            disabledforeground="#D0D7DE",
+            relief="flat",
+            bd=0,
+            padx=SPACE_LG,
+            pady=SPACE_SM,
+            highlightthickness=2,
+            highlightbackground=COLOR_SURFACE,
+            highlightcolor=COLOR_FOCUS,
+            cursor="hand2",
+        )
         self.start_btn.pack(side="left")
         self.cancel_btn = ttk.Button(btns, text="取消", command=self._cancel, state="disabled")
         self.cancel_btn.pack(side="left", padx=(SPACE_XL, 0))
@@ -781,13 +819,7 @@ class App(_BaseTk):
     def _refresh_runtime(self) -> None:
         try:
             tools = detect_toolchain()
-            self.runtime_var.set(
-                f"运行环境：{tools.host_arch or '未知'}；FLASH {tools.flash_version}；"
-                f"fastp {tools.fastp_version}（{tools.fastp_label}）；"
-                f"cutadapt {tools.cutadapt_version}；"
-                f"cd-hit-est {tools.cdhit_version}；"
-                f"CAP3 {tools.cap3_version}（{tools.cap3_label}）"
-            )
+            self.runtime_var.set(format_runtime_summary(tools))
             self.runtime_label.configure(style="Hint.TLabel")
         except BatchError as exc:
             self.runtime_var.set(f"运行环境：{exc}")

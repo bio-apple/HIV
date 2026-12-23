@@ -5,7 +5,8 @@ import unittest
 from pathlib import Path
 
 from hiv_assemble.errors import BatchError, SampleError
-from hiv_assemble.runtime import run_logged
+from hiv_assemble.gui import format_runtime_summary
+from hiv_assemble.runtime import Toolchain, run_logged
 from hiv_assemble.runtime import (
     binary_architecture,
     choose_cap3,
@@ -146,6 +147,26 @@ class RuntimeSelectionTests(unittest.TestCase):
         self.assertTrue(needs_ascii_workdir([Path("/tmp/has space/reads.fastq")]))
         self.assertTrue(needs_ascii_workdir([Path("/tmp/" + "a" * 200 + "/reads.fastq")]))
         self.assertFalse(needs_ascii_workdir([Path("/tmp/plain/reads.fastq")]))
+
+    def test_runtime_summary_omits_tool_paths(self):
+        tools = Toolchain(
+            flash=Path("/tmp/flash"),
+            cap3_mode="local",
+            cap3_label="本机 CAP3 (/Users/yfan/tools/cap3)",
+            cap3_command=["/Users/yfan/tools/cap3"],
+            fastp_mode="local",
+            fastp_label="本机 fastp (/Users/yfan/tools/fastp)",
+            fastp_command=["/Users/yfan/tools/fastp"],
+            host_arch="arm64",
+            cutadapt_version="5.2",
+            cdhit_version="4.8.1",
+        )
+        text = format_runtime_summary(tools)
+        self.assertEqual(
+            text,
+            "运行环境：arm64；FLASH 1.2.11；fastp 1.3.3（本机）；cutadapt 5.2；cd-hit-est 4.8.1；CAP3 2015-02-11（本机）",
+        )
+        self.assertNotIn("/Users/yfan/tools", text)
 
 
 if __name__ == "__main__":
