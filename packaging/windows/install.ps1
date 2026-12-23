@@ -70,6 +70,8 @@ try {
 } catch {
     Write-Info "无法创建安装目录：$InstallDir"
     Write-Info $_.Exception.Message
+    Write-Info "请改用当前用户可写的目录，例如默认目录：$env:LOCALAPPDATA\HIVAmpliconAssemble"
+    Write-Info "示例：.\install.ps1 -InstallDir `"$env:LOCALAPPDATA\HIVAmpliconAssemble`""
     exit 1
 }
 
@@ -88,8 +90,11 @@ $PrimersSrc = Join-Path $Root "primers.ini"
 if (-not (Test-Path $PrimersSrc)) {
     $PrimersSrc = Join-Path $PSScriptRoot "primers.ini"
 }
-if (Test-Path $PrimersSrc) {
-    Copy-Item -Force $PrimersSrc (Join-Path $InstallDir "primers.ini")
+$PrimersDest = Join-Path $InstallDir "primers.ini"
+if ((Test-Path $PrimersSrc) -and -not (Test-Path $PrimersDest)) {
+    Copy-Item -Force $PrimersSrc $PrimersDest
+} elseif (Test-Path $PrimersDest) {
+    Write-Info "已保留现有引物文件：$PrimersDest"
 }
 
 $ToolsSrc = Join-Path $PSScriptRoot "tools"
@@ -101,6 +106,10 @@ if (-not (Test-Path $ToolsSrc)) {
     exit 1
 }
 Copy-Item -Recurse -Force $ToolsSrc (Join-Path $InstallDir "tools")
+$UninstallSrc = Join-Path $PSScriptRoot "uninstall.ps1"
+if (Test-Path $UninstallSrc) {
+    Copy-Item -Force $UninstallSrc (Join-Path $InstallDir "uninstall.ps1")
+}
 Write-Info "已复制程序和工具到 $InstallDir"
 
 $wslReady = $false
@@ -116,9 +125,12 @@ if (Test-WslCommand) {
     }
 } else {
     Write-Info "未检测到 WSL。启用 WSL 需要管理员权限，安装后可能需要重启。"
+    Write-Info "可复制后以管理员身份运行：wsl --install -d Ubuntu-24.04"
 }
 
 if (-not $wslReady) {
+    Write-Info "启用 WSL 需要管理员权限，完成后可能需要重启。"
+    Write-Info "可复制命令：wsl --install -d Ubuntu-24.04"
     $answer = Read-Host "是否现在启用 WSL 并安装 Ubuntu 24.04？(Y/N)"
     if ($answer -match "^[Yy]") {
         try {

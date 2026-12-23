@@ -15,6 +15,7 @@ from hiv_assemble.fastq.pairing import apply_manual_pair, scan_fastq_folder
 from hiv_assemble.logging_setup import configure_batch_logging
 from hiv_assemble.options import AnalysisOptions
 from hiv_assemble.pairing import SamplePair
+from hiv_assemble.paths import prepare_output_dir, require_existing_file, require_input_dir
 from hiv_assemble.reads import (
     concatenate_fastq,
     fastq_to_fasta_sequences,
@@ -39,10 +40,8 @@ def run_batch(
     options: AnalysisOptions | None = None,
     manual_pairs: list[tuple[str, Path, Path]] | None = None,
 ) -> str:
-    input_dir = input_dir.resolve()
-    output_dir = output_dir.resolve()
-    if not input_dir.is_dir():
-        raise BatchError("输入文件夹不存在")
+    input_dir = require_input_dir(input_dir)
+    output_dir = prepare_output_dir(output_dir)
     chosen = options or AnalysisOptions(max_unique=max_unique)
     if options is None:
         chosen.max_unique = max_unique
@@ -50,7 +49,12 @@ def run_batch(
 
     folder_scan = scan_fastq_folder(input_dir)
     for sample_name, r1, r2 in manual_pairs or []:
-        apply_manual_pair(folder_scan, sample_name, r1, r2)
+        apply_manual_pair(
+            folder_scan,
+            sample_name,
+            require_existing_file(r1, "R1 文件"),
+            require_existing_file(r2, "R2 文件"),
+        )
     scan = _scan_from_folder(folder_scan)
     unpaired = [path.name for path in scan.unpaired_files]
     conflicts = sorted(scan.conflict_samples)

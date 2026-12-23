@@ -16,3 +16,5 @@ Windows 安装包和便携包需要把下列官方程序放到本目录后再打
   https://github.com/weizhongli/cdhit
 
 fastp 和 cutadapt 使用 MIT 许可。CAP3 仅限非营利使用。不要把来路不明的 `cap3.exe` 放进本目录。
+
+放入上述官方 Windows 文件后，计算各文件的 SHA-256，并记到 `docs/windows-validation.md`。启动时程序按版本字符串核对工具，不在此时计算 hash。

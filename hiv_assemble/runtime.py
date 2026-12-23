@@ -132,11 +132,17 @@ def probe_version(command: list[str]) -> str:
     return ""
 
 
-def remembered_version(probed: str, expected: str) -> str:
+def require_expected_version(
+    probed: str,
+    expected: str,
+    name: str,
+    markers: tuple[str, ...] | None = None,
+) -> str:
+    accepted = markers or (expected,)
     if not probed:
-        return f"{expected}（未能读取程序版本）"
-    if expected not in probed:
-        return f"{probed}（预期 {expected}）"
+        raise BatchError(f"{name} 未能读取程序版本，预期 {expected}")
+    if not any(marker in probed for marker in accepted):
+        raise BatchError(f"{name} 版本不符：读到 {probed}，预期 {expected}")
     return expected
 
 
@@ -230,18 +236,27 @@ def detect_toolchain() -> Toolchain:
         fastp_command=fastp_command,
         cygwin_bin=cygwin_bin,
         host_arch=host_arch,
-        flash_version=remembered_version(probe_version([str(flash)]), FLASH_VERSION),
-        fastp_version=remembered_version(probe_version(fastp_command), FASTP_VERSION),
-        cap3_version=remembered_version(probe_version(cap3_command), CAP3_VERSION),
+        flash_version=require_expected_version(probe_version([str(flash)]), FLASH_VERSION, "FLASH"),
+        fastp_version=require_expected_version(probe_version(fastp_command), FASTP_VERSION, "fastp"),
+        cap3_version=require_expected_version(
+            probe_version(cap3_command),
+            CAP3_VERSION,
+            "CAP3",
+            (CAP3_VERSION, "02/10/15"),
+        ),
         flash_arch=flash_arch,
         fastp_arch=fastp_arch or ("linux" if fastp_mode == "wsl" else ""),
         cap3_arch=cap3_arch or ("linux" if cap3_mode == "wsl" else ""),
         cdhit_command=[str(cdhit)],
         cdhit_label=f"本机 cd-hit-est ({cdhit})",
-        cdhit_version=remembered_version(probe_version([str(cdhit)]), "4.8.1"),
+        cdhit_version=require_expected_version(probe_version([str(cdhit)]), "4.8.1", "cd-hit-est"),
         cutadapt_command=[str(cutadapt)],
         cutadapt_label=f"本机 cutadapt ({cutadapt})",
-        cutadapt_version=remembered_version(probe_version([str(cutadapt)]), CUTADAPT_VERSION),
+        cutadapt_version=require_expected_version(
+            probe_version([str(cutadapt)]),
+            CUTADAPT_VERSION,
+            "cutadapt",
+        ),
     )
 
 

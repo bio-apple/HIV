@@ -1,0 +1,10 @@
+[project]
+name = "hiv-amplicon-assemble"
+version = "1.0.0"
+description = "HIV amplicon Illumina paired-end assembly for 64-bit Windows"
+requires-python = ">=3.10"
+dependencies = []
+
+[project.optional-dependencies]
+gui = ["tkinterdnd2"]
+build = ["pyinstaller", "tkinterdnd2"]

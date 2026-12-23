@@ -2,9 +2,17 @@ __pycache__/
 *.py[cod]
 .pytest_cache/
 .venv/
+.DS_Store
 dist/
 build/
 *.spec
+*.exe
+*.fastq
+*.fq
+*.fastq.gz
+*.fq.gz
+data/
+testdata/
 tools/flash
 tools/flash.exe
 tools/cap3
@@ -18,4 +26,3 @@ tools/cd-hit-est
 tools/cd-hit-est.exe
 tools/cutadapt
 tools/cutadapt.exe
-

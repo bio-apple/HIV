@@ -7,6 +7,7 @@ from pathlib import Path
 from hiv_assemble.errors import BatchError
 from hiv_assemble.options import AnalysisOptions
 from hiv_assemble.pipeline import run_batch
+from hiv_assemble.paths import require_existing_file
 from hiv_assemble.primer_config import ensure_primer_config, load_primer_config
 from hiv_assemble.versions import (
     CAP3_IDENTITY,
@@ -68,6 +69,8 @@ def main(argv: list[str] | None = None) -> int:
     try:
         if config_path is None:
             ensure_primer_config()
+        else:
+            config_path = require_existing_file(config_path, "引物配置文件")
         config_pairs = load_primer_config(config_path)
     except BatchError as exc:
         print(str(exc), file=sys.stderr)

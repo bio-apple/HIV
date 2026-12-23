@@ -17,6 +17,7 @@ from hiv_assemble import APP_NAME, __version__
 from hiv_assemble.errors import BatchError, SampleError
 from hiv_assemble.fastq.pairing import apply_manual_pair, scan_fastq_folder
 from hiv_assemble.options import AnalysisOptions
+from hiv_assemble.paths import prepare_output_dir, require_input_dir
 from hiv_assemble.pipeline import run_batch
 from hiv_assemble.reads import validate_pair
 from hiv_assemble.runtime import detect_toolchain
@@ -352,6 +353,8 @@ class App(_BaseTk):
             messagebox.showerror(APP_NAME, "请选择输入文件夹和输出目录")
             return
         try:
+            input_dir = str(require_input_dir(input_dir))
+            output_dir = str(prepare_output_dir(output_dir))
             detect_toolchain()
         except BatchError as exc:
             messagebox.showerror(APP_NAME, str(exc))

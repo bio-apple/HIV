@@ -70,6 +70,13 @@ CAP3 仅限非营利使用。详细出处见 `tools/README.md` 和程序“关�
 
 ## 开发环境运行
 
+需要 Python 3.10 或更高版本。运行分析只依赖 Python 标准库。界面拖放需要可选依赖 `tkinterdnd2`，Windows 打包还需要 `pyinstaller`：
+
+```bash
+python3 -m pip install -e ".[gui]"
+python3 -m pip install -e ".[build]"
+```
+
 ```bash
 python3 -m hiv_assemble --gui
 python3 -m hiv_assemble --input /path/to/fastq --output /path/to/out
@@ -87,7 +94,7 @@ forward_primer_2 = GGAAGCTTCC
 reverse_primer_2 = CCTTAATTGG
 ```
 
-本机需要能找到 `flash`、`fastp`、`cutadapt`、`cd-hit-est` 和 `cap3`，或把它们放到 `tools/`。启动时会检查这些程序是否存在、是否有运行权限，并读取它们的版本和架构。外部程序单次运行超过 4 小时会终止。每个工具日志会保存完整命令行，标准错误另存为同名 `.stderr.log`。WSL 和 Cygwin 只接收各自的 Linux 路径，不把 Windows 路径和 Linux 路径混用。批次日志写在输出目录的 `batch.log`，同时输出到标准错误。
+本机需要能找到 `flash`、`fastp`、`cutadapt`、`cd-hit-est` 和 `cap3`，或把它们放到 `tools/`。启动时会检查这些程序是否存在、是否有运行权限，并核对其版本和架构。版本读不到或与锁定版本不符时，程序停止。外部程序单次运行超过 4 小时会终止。每个工具日志会保存完整命令行，标准错误另存为同名 `.stderr.log`。WSL 和 Cygwin 只接收各自的 Linux 路径，不把 Windows 路径和 Linux 路径混用。批次日志写在输出目录的 `batch.log`，同时输出到标准错误。
 
 ## Windows 使用方式
 
@@ -104,8 +111,9 @@ reverse_primer_2 = CCTTAATTGG
 ### 安装版
 
 1. 同样先完成打包。
-2. 运行 `packaging/windows/install.ps1`。安装程序会检测已有 WSL，必要时提示一步启用 Ubuntu 24.04，并把 Linux 版 CAP3 和 fastp 部署到 `/opt/hiv-amplicon/`。
+2. 运行 `packaging/windows/install.ps1`。安装程序会检测已有 WSL，必要时提示一步启用 Ubuntu 24.04，并把 Linux 版 CAP3 和 fastp 部署到 `/opt/hiv-amplicon/`。再次安装会覆盖程序和 `tools`，并保留已有的 `primers.ini`。
 3. 如果暂时不能使用 WSL，程序会改用 Cygwin 版 CAP3 和随包的 Windows `fastp.exe`。FLASH、cutadapt 和 cd-hit-est 从程序目录的 `tools` 中查找。
+4. 卸载时运行安装目录中的 `uninstall.ps1`。它只删除安装目录，保留 WSL、Ubuntu 和 `/opt/hiv-amplicon`。
 
 CAP3 仅限非营利使用。详见程序“关于”窗口。
 
@@ -113,4 +121,4 @@ CAP3 仅限非营利使用。详见程序“关于”窗口。
 
 程序面向 64 位 Windows 10/11。WSL 可用时，CAP3 和 fastp 使用 Ubuntu 中的 Linux 程序；WSL 不可用时，CAP3 使用 Cygwin 版，fastp 使用 Windows `fastp.exe`。
 
-当前开发机是 macOS。Windows 安装包、WSL 部署、Cygwin 版 CAP3 和 Windows `fastp.exe` 需要在 Windows 上验证。运行时选择逻辑有单元测试：没有 WSL 时回退到 Cygwin 或 Windows fastp；工具缺失时给出明确错误。中文路径和超长路径使用 ASCII 临时目录。
+当前开发机是 macOS。Windows 安装包、WSL 部署、Cygwin 版 CAP3 和 Windows `fastp.exe` 需要在 Windows 上验证。验证步骤和未完成项见 `docs/windows-validation.md`。运行时选择逻辑有单元测试：没有 WSL 时回退到 Cygwin 或 Windows fastp；工具缺失或版本不符时给出明确错误。中文路径和超长路径使用 ASCII 临时目录。

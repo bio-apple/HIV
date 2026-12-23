@@ -13,6 +13,7 @@ from hiv_assemble.runtime import (
     ensure_local_tool,
     host_architecture,
     needs_ascii_workdir,
+    require_expected_version,
     to_guest_path,
 )
 
@@ -113,6 +114,32 @@ class RuntimeSelectionTests(unittest.TestCase):
             self.assertIn("超过 1 秒", str(caught.exception))
             self.assertIn("command:", log_path.read_text(encoding="utf-8"))
             self.assertTrue(log_path.with_name("tool.stderr.log").exists())
+
+    def test_expected_tool_versions_are_accepted(self):
+        self.assertEqual(require_expected_version("FLASH v1.2.11", "1.2.11", "FLASH"), "1.2.11")
+        self.assertEqual(require_expected_version("fastp 1.3.3", "1.3.3", "fastp"), "1.3.3")
+        self.assertEqual(require_expected_version("5.2", "5.2", "cutadapt"), "5.2")
+        self.assertEqual(require_expected_version("CD-HIT version 4.8.1", "4.8.1", "cd-hit-est"), "4.8.1")
+        self.assertEqual(
+            require_expected_version(
+                "VersionDate: 02/10/15  Size of long: 8",
+                "2015-02-11",
+                "CAP3",
+                ("2015-02-11", "02/10/15"),
+            ),
+            "2015-02-11",
+        )
+
+    def test_missing_or_wrong_tool_version_is_rejected(self):
+        with self.assertRaises(BatchError) as missing:
+            require_expected_version("", "1.2.11", "FLASH")
+        self.assertIn("未能读取程序版本", str(missing.exception))
+        with self.assertRaises(BatchError) as wrong:
+            require_expected_version("FLASH v1.2.10", "1.2.11", "FLASH")
+        self.assertIn("版本不符", str(wrong.exception))
+        with self.assertRaises(BatchError) as cap3:
+            require_expected_version("VersionDate: 01/01/00", "2015-02-11", "CAP3", ("2015-02-11", "02/10/15"))
+        self.assertIn("版本不符", str(cap3.exception))
 
     def test_chinese_space_and_long_paths_need_ascii_workdir(self):
         self.assertTrue(needs_ascii_workdir([Path("/tmp/中文/reads.fastq")]))
