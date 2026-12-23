@@ -5,6 +5,7 @@ from pathlib import Path
 
 from hiv_assemble.cap3 import run_cap3
 from hiv_assemble.cd_hit_est import run_cdhit_est
+from hiv_assemble.counts import annotate_contig_counts, write_cap3_input
 from hiv_assemble.cutadapt import run_cutadapt
 from hiv_assemble.errors import BatchError, CancelledError, SampleError
 from hiv_assemble.fastp import run_fastp
@@ -217,16 +218,32 @@ def _run_sample(sample, sample_dir, options, tools, progress, cancel_event, inde
     records = read_fasta_records(unique_fasta)
     if not records:
         raise SampleError("cd-hit-est 没有留下任何序列")
+
+    _report(progress, sample.name, "筛选代表序列", index, total, runtime)
+    cap3_input = sample_dir / "cap3_input.fasta"
+    records = write_cap3_input(
+        unique_fasta,
+        sample_dir / "cd-hit-est.fasta.clstr",
+        cap3_input,
+        options.min_cluster_count,
+    )
+    if not records:
+        raise SampleError(f"没有代表序列达到 cluster 最小计数 {options.min_cluster_count}")
     if len(records) > options.max_unique:
         raise SampleError(
-            f"去冗余后序列条数为 {len(records)}，超过上限 {options.max_unique}"
+            f"筛选后序列条数为 {len(records)}，超过上限 {options.max_unique}"
         )
 
     _report(progress, sample.name, "CAP3 组装", index, total, runtime)
-    cap3_contigs = run_cap3(tools, unique_fasta, sample_dir, cancel_event, options)
+    cap3_contigs = run_cap3(tools, cap3_input, sample_dir, cancel_event, options)
     records = read_fasta_records(cap3_contigs)
     if not records:
         raise SampleError("CAP3 没有产出 contig")
+    records = annotate_contig_counts(
+        cap3_contigs,
+        sample_dir / "cap3_input.fasta.cap.ace",
+        cap3_input,
+    )
     write_fasta(sample_dir / f"{sample.name}.contigs.fasta", records)
     return f"过滤前读段 {before}，过滤后读段 {after}{primer_note}"
 

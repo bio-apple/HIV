@@ -20,6 +20,7 @@ from hiv_assemble.versions import (
     CAP3_OVERLAP,
     CAP3_VERSION,
     DEFAULT_MAX_UNIQUE,
+    DEFAULT_MIN_CLUSTER_COUNT,
     FASTP_VERSION,
     FLASH_MAX_MISMATCH,
     FLASH_MIN_OVERLAP,
@@ -30,7 +31,7 @@ from hiv_assemble.versions import (
 ABOUT_TEXT = f"""HIVAmpliconAssemble
 
 用途：对 HIV 扩增子 Illumina 双端读段依次做 fastp 质控、cutadapt 引物切除、FLASH 双端合并、cd-hit-est 去冗余和 CAP3 组装，输出 contig FASTA。
-CAP3 默认重叠长度下限为 40，重叠一致性为 100。
+默认只把 cluster 计数达到 10 的代表序列交给 CAP3。CAP3 默认重叠长度下限为 40，重叠一致性为 100。
 
 FLASH {FLASH_VERSION}
 出处：https://ccb.jhu.edu/software/FLASH/
@@ -62,7 +63,7 @@ class App(tk.Tk):
     def __init__(self) -> None:
         super().__init__()
         self.title(APP_NAME)
-        self.geometry("820x770")
+        self.geometry("820x800")
         self.cancel_event = threading.Event()
         self.worker: threading.Thread | None = None
         settings = load_settings()
@@ -82,6 +83,9 @@ class App(tk.Tk):
         self.input_var = tk.StringVar(value=settings.get("input_dir", ""))
         self.output_var = tk.StringVar(value=settings.get("output_dir", ""))
         self.max_unique_var = tk.StringVar(value=str(settings.get("max_unique", DEFAULT_MAX_UNIQUE)))
+        self.min_cluster_count_var = tk.StringVar(
+            value=str(settings.get("min_cluster_count", DEFAULT_MIN_CLUSTER_COUNT))
+        )
         self.flash_min_var = tk.StringVar(value=str(settings.get("flash_min_overlap", FLASH_MIN_OVERLAP)))
         self.flash_mismatch_var = tk.StringVar(value=str(settings.get("flash_max_mismatch", FLASH_MAX_MISMATCH)))
         self.cap3_overlap_var = tk.StringVar(value=str(settings.get("cap3_overlap", CAP3_OVERLAP)))
@@ -110,7 +114,7 @@ class App(tk.Tk):
         ttk.Entry(frm, textvariable=self.output_var, width=70).grid(row=1, column=1, sticky="ew", **pad)
         ttk.Button(frm, text="浏览", command=self._choose_output).grid(row=1, column=2, **pad)
 
-        ttk.Label(frm, text="去冗余后序列上限").grid(row=2, column=0, sticky="w", **pad)
+        ttk.Label(frm, text="组装前序列上限").grid(row=2, column=0, sticky="w", **pad)
         ttk.Entry(frm, textvariable=self.max_unique_var, width=12).grid(row=2, column=1, sticky="w", **pad)
         ttk.Label(
             frm,
@@ -128,18 +132,20 @@ class App(tk.Tk):
         ttk.Entry(advanced, textvariable=self.cap3_overlap_var, width=10).grid(row=1, column=1, sticky="w", padx=8)
         ttk.Label(advanced, text="CAP3 重叠一致性 -p").grid(row=1, column=2, sticky="w", padx=8)
         ttk.Entry(advanced, textvariable=self.cap3_identity_var, width=10).grid(row=1, column=3, sticky="w", padx=8)
-        ttk.Label(advanced, text="正向引物").grid(row=2, column=0, sticky="w", padx=8, pady=4)
+        ttk.Label(advanced, text="cluster 最小计数").grid(row=2, column=0, sticky="w", padx=8, pady=4)
+        ttk.Entry(advanced, textvariable=self.min_cluster_count_var, width=10).grid(row=2, column=1, sticky="w", padx=8)
+        ttk.Label(advanced, text="正向引物").grid(row=3, column=0, sticky="w", padx=8, pady=4)
         self.forward_primer_entry = ttk.Entry(advanced, textvariable=self.forward_primer_var, width=28)
-        self.forward_primer_entry.grid(row=2, column=1, sticky="w", padx=8)
-        ttk.Label(advanced, text="反向引物").grid(row=2, column=2, sticky="w", padx=8)
+        self.forward_primer_entry.grid(row=3, column=1, sticky="w", padx=8)
+        ttk.Label(advanced, text="反向引物").grid(row=3, column=2, sticky="w", padx=8)
         self.reverse_primer_entry = ttk.Entry(advanced, textvariable=self.reverse_primer_var, width=28)
-        self.reverse_primer_entry.grid(row=2, column=3, sticky="w", padx=8)
+        self.reverse_primer_entry.grid(row=3, column=3, sticky="w", padx=8)
         self.primer_hint_var = tk.StringVar(value=self._primer_hint())
         ttk.Label(
             advanced,
             textvariable=self.primer_hint_var,
             wraplength=720,
-        ).grid(row=3, column=0, columnspan=4, sticky="w", padx=8, pady=4)
+        ).grid(row=4, column=0, columnspan=4, sticky="w", padx=8, pady=4)
         if len(self.primer_pairs) > 1:
             self.forward_primer_entry.configure(state="disabled")
             self.reverse_primer_entry.configure(state="disabled")
@@ -206,6 +212,7 @@ class App(tk.Tk):
         try:
             options = AnalysisOptions(
                 max_unique=int(self.max_unique_var.get().strip()),
+                min_cluster_count=int(self.min_cluster_count_var.get().strip()),
                 flash_min_overlap=int(self.flash_min_var.get().strip()),
                 flash_max_mismatch=float(self.flash_mismatch_var.get().strip()),
                 cap3_overlap=int(self.cap3_overlap_var.get().strip()),
@@ -216,7 +223,7 @@ class App(tk.Tk):
             )
             options.validate()
         except ValueError:
-            messagebox.showerror(APP_NAME, "高级设置和序列上限必须是数字")
+            messagebox.showerror(APP_NAME, "高级设置、序列上限和 cluster 最小计数必须是数字")
             return None
         except BatchError as exc:
             messagebox.showerror(APP_NAME, str(exc))

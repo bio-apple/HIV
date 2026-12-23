@@ -8,6 +8,7 @@ from hiv_assemble.versions import (
     CAP3_IDENTITY,
     CAP3_OVERLAP,
     DEFAULT_MAX_UNIQUE,
+    DEFAULT_MIN_CLUSTER_COUNT,
     FLASH_MAX_MISMATCH,
     FLASH_MIN_OVERLAP,
 )
@@ -16,6 +17,7 @@ from hiv_assemble.versions import (
 @dataclass
 class AnalysisOptions:
     max_unique: int = DEFAULT_MAX_UNIQUE
+    min_cluster_count: int = DEFAULT_MIN_CLUSTER_COUNT
     flash_min_overlap: int = FLASH_MIN_OVERLAP
     flash_max_mismatch: float = FLASH_MAX_MISMATCH
     cap3_overlap: int = CAP3_OVERLAP
@@ -28,7 +30,9 @@ class AnalysisOptions:
 
     def validate(self) -> None:
         if self.max_unique < 1:
-            raise BatchError("去冗余后序列上限必须大于 0")
+            raise BatchError("组装前序列上限必须大于 0")
+        if self.min_cluster_count < 1:
+            raise BatchError("cluster 最小计数必须大于等于 1")
         if self.flash_min_overlap < 1:
             raise BatchError("FLASH 最小重叠必须大于 0")
         if not 0 <= self.flash_max_mismatch <= 1:

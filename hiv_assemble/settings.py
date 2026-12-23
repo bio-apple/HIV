@@ -34,6 +34,7 @@ def save_settings(input_dir: str, output_dir: str, options) -> None:
         "input_dir": input_dir,
         "output_dir": output_dir,
         "max_unique": options.max_unique,
+        "min_cluster_count": options.min_cluster_count,
         "flash_min_overlap": options.flash_min_overlap,
         "flash_max_mismatch": options.flash_max_mismatch,
         "cap3_overlap": options.cap3_overlap,

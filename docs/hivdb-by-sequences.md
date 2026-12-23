@@ -110,7 +110,7 @@ sierrapy fasta input.fasta -o output.json
 
 ## 和本仓库扩增子流程的关系
 
-本仓库当前主交付物是每个样本的 CAP3 contig FASTA，即 `{样本名}.contigs.fasta`。去冗余 FASTA `cd-hit-est.fasta` 是组装前的中间文件。
+本仓库当前主交付物是每个样本的 CAP3 contig FASTA，即 `{样本名}.contigs.fasta`。组装前的中间文件是 `cap3_input.fasta`：默认只包含 cluster 计数达到 10 的代表序列。
 
 - `by-sequences` 适合一条或少量共识序列。样本 contig 若覆盖 PR、RT 或 IN，可作为该入口的输入
 - 去冗余后的独特合并序列一个样本可以有数千条，超过网页 1000 条上限

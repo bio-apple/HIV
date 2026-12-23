@@ -12,6 +12,7 @@ from hiv_assemble.versions import (
     CAP3_IDENTITY,
     CAP3_OVERLAP,
     DEFAULT_MAX_UNIQUE,
+    DEFAULT_MIN_CLUSTER_COUNT,
     FLASH_MAX_MISMATCH,
     FLASH_MIN_OVERLAP,
 )
@@ -21,7 +22,13 @@ def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description="HIV 扩增子质控、引物切除、双端合并、去冗余与 CAP3 组装")
     parser.add_argument("--input", help="输入文件夹")
     parser.add_argument("--output", help="输出目录")
-    parser.add_argument("--max-unique", type=int, default=DEFAULT_MAX_UNIQUE, help="去冗余后序列上限")
+    parser.add_argument("--max-unique", type=int, default=DEFAULT_MAX_UNIQUE, help="组装前序列上限")
+    parser.add_argument(
+        "--min-cluster-count",
+        type=int,
+        default=DEFAULT_MIN_CLUSTER_COUNT,
+        help="cluster 最小计数，默认 10",
+    )
     parser.add_argument("--flash-min-overlap", type=int, default=FLASH_MIN_OVERLAP, help="FLASH 最小重叠，默认 10")
     parser.add_argument(
         "--flash-max-mismatch",
@@ -75,6 +82,7 @@ def main(argv: list[str] | None = None) -> int:
         primer_pairs = []
     options = AnalysisOptions(
         max_unique=args.max_unique,
+        min_cluster_count=args.min_cluster_count,
         flash_min_overlap=args.flash_min_overlap,
         flash_max_mismatch=args.flash_max_mismatch,
         cap3_overlap=args.cap3_overlap,
