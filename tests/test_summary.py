@@ -5,6 +5,7 @@ from pathlib import Path
 from hiv_assemble.summary import (
     empty_qc,
     format_qc_display_row,
+    list_analysis_records,
     read_qc_table,
     write_batch_qc_summary,
     write_sample_summary,
@@ -77,6 +78,35 @@ class SummaryTests(unittest.TestCase):
             ["1", "595,478", "699,604", "250,657", "7,122", "5,726", "17", "1", "success", "过滤前 reads 595478"],
         )
         self.assertEqual(format_qc_display_row(headers, ["S2", "", "", "", "", "", "", "", "skipped", ""]), ["S2", "", "", "", "", "", "", "", "skipped", ""])
+
+    def test_list_analysis_records_includes_batch_folders_and_old_root_results(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            write_batch_qc_summary(
+                root / "batch_summary.csv",
+                [
+                    {"sample": "11", "status": "skipped", "note": "", **empty_qc()},
+                    {"sample": "23", "status": "skipped", "note": "", **empty_qc()},
+                ],
+            )
+            (root / "11").mkdir()
+            batch = root / "batch1"
+            batch.mkdir()
+            write_batch_qc_summary(
+                batch / "batch_summary.csv",
+                [
+                    {"sample": "A", "status": "success", "note": "", **empty_qc()},
+                    {"sample": "B", "status": "failed", "note": "x", **empty_qc()},
+                ],
+            )
+            (batch / "batch_summary.txt").write_text("ok\n", encoding="utf-8")
+            records = {item["label"]: item for item in list_analysis_records(root)}
+            self.assertEqual(set(records), {"旧结果", "batch1"})
+            self.assertEqual(records["旧结果"]["batch_name"], "")
+            self.assertEqual(records["旧结果"]["skipped"], 2)
+            self.assertEqual(records["batch1"]["success"], 1)
+            self.assertEqual(records["batch1"]["failed"], 1)
+            self.assertTrue(records["batch1"]["has_summary"])
 
 
 if __name__ == "__main__":

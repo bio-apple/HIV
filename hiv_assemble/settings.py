@@ -34,11 +34,13 @@ def save_settings(
     output_dir: str,
     options,
     input_files: list[str] | None = None,
+    batch_name: str = "",
 ) -> None:
     payload = {
         "input_dir": input_dir,
         "input_files": list(input_files or []),
         "output_dir": output_dir,
+        "batch_name": batch_name,
         "max_unique": options.max_unique,
         "min_cluster_count": options.min_cluster_count,
         "flash_min_overlap": options.flash_min_overlap,

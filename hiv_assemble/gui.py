@@ -37,11 +37,19 @@ from hiv_assemble.input_selection import (
     unique_paths,
 )
 from hiv_assemble.options import AnalysisOptions
-from hiv_assemble.paths import prepare_output_dir, require_input_dir
+from hiv_assemble.paths import (
+    default_batch_name,
+    gui_artifact_dir,
+    gui_open_dir,
+    gui_write_dir,
+    prepare_output_dir,
+    require_input_dir,
+    validate_batch_name,
+)
 from hiv_assemble.pipeline import run_batch
 from hiv_assemble.reads import validate_pair
 from hiv_assemble.runtime import detect_toolchain
-from hiv_assemble.summary import QC_COLUMNS, format_qc_display_row, read_qc_table
+from hiv_assemble.summary import QC_COLUMNS, format_qc_display_row, list_analysis_records, read_qc_table
 from hiv_assemble.primer_config import ensure_primer_config, load_primer_config, save_primer_config
 from hiv_assemble.primers import validate_primer_pairs
 from hiv_assemble.settings import load_settings, save_settings
@@ -116,7 +124,9 @@ PAIR_EMPTY_NONE = "没有识别到可配对的 FASTQ 样本。"
 SUMMARY_EMPTY = "批次尚未运行。完成后这里显示成功、失败和跳过的样本。"
 QC_EMPTY_IDLE = "批次尚未运行。完成后这里显示质控汇总。"
 QC_EMPTY_MISSING = "没有找到批次质控汇总文件。可打开输出目录核对 batch_summary.csv。"
-LOG_EMPTY = "当前输出目录还没有 batch.log。"
+LOG_EMPTY = "当前批次还没有 batch.log。"
+HISTORY_EMPTY = "当前输出目录还没有历史分析记录。"
+HISTORY_NEED_OUTPUT = "请先在系统设置中选择输出目录。"
 UNPAIRED_EMPTY = "没有无法配对文件。"
 AMBIGUOUS_EMPTY = "没有无法确定方向的文件。"
 
@@ -242,6 +252,7 @@ class App(_BaseTk):
 
         self.input_var = tk.StringVar(value=settings.get("input_dir", ""))
         self.output_var = tk.StringVar(value=settings.get("output_dir", ""))
+        self.batch_name_var = tk.StringVar(value=settings.get("batch_name", ""))
         self.max_unique_var = tk.StringVar(value=str(settings.get("max_unique", DEFAULT_MAX_UNIQUE)))
         self.min_cluster_count_var = tk.StringVar(
             value=str(settings.get("min_cluster_count", DEFAULT_MIN_CLUSTER_COUNT))
@@ -262,9 +273,12 @@ class App(_BaseTk):
         self.qc_empty_var = tk.StringVar(value=QC_EMPTY_IDLE)
         self.overview_input_var = tk.StringVar(value="输入：尚未选择")
         self.overview_output_var = tk.StringVar(value="输出目录：尚未选择")
+        self.overview_batch_var = tk.StringVar(value="批次名：尚未填写")
+        self.overview_write_var = tk.StringVar(value="实际写入路径：尚未选择")
         self.overview_samples_var = tk.StringVar(value="样本：尚未扫描")
         self.overview_pair_var = tk.StringVar(value="配对问题：无")
         self.overview_run_var = tk.StringVar(value="上次运行：尚无结果")
+        self.history_empty_var = tk.StringVar(value=HISTORY_NEED_OUTPUT)
         self.batch_progress_var = tk.StringVar(value="批次进度：尚未开始")
         self.sample_progress_var = tk.StringVar(value="当前样本：尚未开始")
         self.unpaired_var = tk.StringVar(value=UNPAIRED_EMPTY)
@@ -304,6 +318,7 @@ class App(_BaseTk):
         self._refresh_runtime()
         self._enable_drag_drop()
         self.output_var.trace_add("write", lambda *_args: self._on_output_changed())
+        self.batch_name_var.trace_add("write", lambda *_args: self._on_output_changed())
         self._show_page("overview")
 
     def _choose_ui_family(self) -> str:
@@ -416,6 +431,7 @@ class App(_BaseTk):
         self._run_widgets = [
             self.input_entry,
             self.output_entry,
+            self.batch_name_entry,
             self.input_browse_btn,
             self.input_files_btn,
             self.input_clear_btn,
@@ -446,11 +462,13 @@ class App(_BaseTk):
         self._show_page("overview")
 
     def _build_overview(self, page: ttk.Frame) -> None:
-        card = ttk.LabelFrame(page, text="当前样本批次", padding=SPACE_MD)
+        card = ttk.LabelFrame(page, text="项目概览", padding=SPACE_MD)
         card.pack(fill="both", expand=True)
         for var in (
             self.overview_input_var,
             self.overview_output_var,
+            self.overview_batch_var,
+            self.overview_write_var,
             self.overview_samples_var,
             self.overview_pair_var,
             self.overview_run_var,
@@ -458,15 +476,41 @@ class App(_BaseTk):
             ttk.Label(card, textvariable=var, style="Surface.TLabel", wraplength=900).pack(
                 anchor="w", pady=SPACE_XS
             )
-        ttk.Button(card, text="前往运行分析", command=lambda: self._show_page("run")).pack(
-            anchor="w", pady=(SPACE_MD, 0)
+        ttk.Label(card, text="历史分析记录", style="Section.TLabel").pack(anchor="w", pady=(SPACE_MD, SPACE_XS))
+        history_wrap = ttk.Frame(card, style="Surface.TFrame")
+        history_wrap.pack(fill="both", expand=True)
+        columns = ("label", "success", "failed", "skipped", "summary")
+        self.history_table = ttk.Treeview(history_wrap, columns=columns, show="headings", height=10)
+        self.history_table.heading("label", text="批次名")
+        self.history_table.heading("success", text="成功")
+        self.history_table.heading("failed", text="失败")
+        self.history_table.heading("skipped", text="跳过")
+        self.history_table.heading("summary", text="批次清单")
+        self.history_table.column("label", width=220, stretch=True, anchor="w")
+        self.history_table.column("success", width=80, stretch=False, anchor="center")
+        self.history_table.column("failed", width=80, stretch=False, anchor="center")
+        self.history_table.column("skipped", width=80, stretch=False, anchor="center")
+        self.history_table.column("summary", width=100, stretch=False, anchor="center")
+        history_scroll = ttk.Scrollbar(history_wrap, orient="vertical", command=self.history_table.yview)
+        self.history_table.configure(yscrollcommand=history_scroll.set)
+        self.history_table.pack(side="left", fill="both", expand=True)
+        history_scroll.pack(side="right", fill="y")
+        self.history_table.bind("<Double-1>", lambda _event: self._open_history_record())
+        self._history_batch_names: dict[str, str] = {}
+        self.history_empty_label = ttk.Label(card, textvariable=self.history_empty_var, style="Hint.TLabel")
+        self.history_empty_label.pack(anchor="w", pady=(SPACE_SM, 0))
+        actions = ttk.Frame(card, style="Surface.TFrame")
+        actions.pack(fill="x", pady=(SPACE_MD, 0))
+        ttk.Button(actions, text="查看结果", command=self._open_history_record).pack(side="left")
+        ttk.Button(actions, text="前往运行分析", command=lambda: self._show_page("run")).pack(
+            side="left", padx=(SPACE_SM, 0)
         )
 
     def _build_import(self, page: ttk.Frame) -> None:
-        drop = ttk.LabelFrame(page, text="数据导入", padding=SPACE_MD)
-        drop.pack(fill="x", pady=(0, SPACE_MD))
+        card = ttk.LabelFrame(page, text="数据导入", padding=SPACE_MD)
+        card.pack(fill="x")
         self.drop_zone = tk.Label(
-            drop,
+            card,
             text="拖入一个输入文件夹，或一组 FASTQ 文件\n支持 .fastq、.fq、.fastq.gz、.fq.gz",
             bg=COLOR_SURFACE,
             fg=COLOR_MUTED,
@@ -479,8 +523,8 @@ class App(_BaseTk):
         self.drop_zone.pack(fill="x")
         self.input_label = self.drop_zone
 
-        paths = ttk.LabelFrame(page, text="输入与输出", padding=SPACE_MD)
-        paths.pack(fill="x")
+        paths = ttk.Frame(card, style="Surface.TFrame")
+        paths.pack(fill="x", pady=(SPACE_MD, 0))
         ttk.Label(paths, text="输入", style="Surface.TLabel").grid(row=0, column=0, sticky="w", padx=(0, SPACE_SM), pady=SPACE_XS)
         self.input_entry = ttk.Entry(paths, textvariable=self.input_var)
         self.input_entry.grid(row=0, column=1, sticky="ew", pady=SPACE_XS)
@@ -489,19 +533,14 @@ class App(_BaseTk):
         self.input_files_btn = ttk.Button(paths, text="选择文件", command=self._choose_input_files)
         self.input_files_btn.grid(row=0, column=3, padx=(SPACE_SM, 0), pady=SPACE_XS)
         self.input_clear_btn = ttk.Button(paths, text="清空输入", command=self._clear_input)
-        self.input_clear_btn.grid(row=0, column=4, padx=(SPACE_SM, 0), pady=SPACE_XS)
+        self.input_clear_btn.grid(row=0, column=4, padx=(SPACE_XL, 0), pady=SPACE_XS)
         ttk.Label(
             paths,
-            text="可拖入一个输入文件夹，或一组 FASTQ 文件。已选文件时，再次选择或拖入 FASTQ 会追加。",
+            text="也可在下方选择文件夹或 FASTQ。已选文件时，再次选择或拖入 FASTQ 会追加。",
             style="Hint.TLabel",
-        ).grid(row=1, column=1, columnspan=4, sticky="w", pady=(0, SPACE_SM))
+        ).grid(row=1, column=1, columnspan=4, sticky="w", pady=(SPACE_XS, 0))
         self.input_entry.bind("<FocusOut>", self._on_input_edited)
         self.input_entry.bind("<Return>", self._on_input_edited)
-        ttk.Label(paths, text="输出目录", style="Surface.TLabel").grid(row=2, column=0, sticky="w", padx=(0, SPACE_SM), pady=SPACE_XS)
-        self.output_entry = ttk.Entry(paths, textvariable=self.output_var)
-        self.output_entry.grid(row=2, column=1, sticky="ew", pady=SPACE_XS)
-        self.output_browse_btn = ttk.Button(paths, text="浏览", command=self._choose_output)
-        self.output_browse_btn.grid(row=2, column=2, padx=(SPACE_SM, 0), pady=SPACE_XS)
         paths.columnconfigure(1, weight=1)
 
     def _build_samples(self, page: ttk.Frame) -> None:
@@ -706,8 +745,25 @@ class App(_BaseTk):
         self.runtime_label = ttk.Label(advanced, textvariable=self.runtime_var, style="Hint.TLabel", wraplength=860)
         self.runtime_label.grid(row=1, column=0, columnspan=2, sticky="ew", pady=(0, SPACE_SM))
 
+        paths = ttk.LabelFrame(advanced, text="输出", padding=SPACE_SM)
+        paths.grid(row=2, column=0, columnspan=2, sticky="ew", pady=(0, SPACE_SM))
+        ttk.Label(paths, text="输出目录", style="Surface.TLabel").grid(row=0, column=0, sticky="w", padx=(0, SPACE_SM), pady=SPACE_XS)
+        self.output_entry = ttk.Entry(paths, textvariable=self.output_var)
+        self.output_entry.grid(row=0, column=1, sticky="ew", pady=SPACE_XS)
+        self.output_browse_btn = ttk.Button(paths, text="浏览", command=self._choose_output)
+        self.output_browse_btn.grid(row=0, column=2, padx=(SPACE_SM, 0), pady=SPACE_XS)
+        ttk.Label(paths, text="批次名", style="Surface.TLabel").grid(row=1, column=0, sticky="w", padx=(0, SPACE_SM), pady=SPACE_XS)
+        self.batch_name_entry = ttk.Entry(paths, textvariable=self.batch_name_var)
+        self.batch_name_entry.grid(row=1, column=1, sticky="ew", pady=SPACE_XS)
+        ttk.Label(
+            paths,
+            text="结果写入输出目录下的批次名文件夹。批次名为空时，开始分析会按当前时间生成。",
+            style="Hint.TLabel",
+        ).grid(row=2, column=1, columnspan=2, sticky="w", pady=(0, SPACE_XS))
+        paths.columnconfigure(1, weight=1)
+
         flash = ttk.LabelFrame(advanced, text="FLASH", padding=SPACE_SM)
-        flash.grid(row=2, column=0, sticky="nsew", padx=(0, SPACE_SM), pady=(0, SPACE_SM))
+        flash.grid(row=3, column=0, sticky="nsew", padx=(0, SPACE_SM), pady=(0, SPACE_SM))
         ttk.Label(flash, text="最小重叠 -m", style="Surface.TLabel").grid(row=0, column=0, sticky="w", padx=(0, SPACE_SM), pady=SPACE_XS)
         self.flash_min_entry = ttk.Entry(flash, textvariable=self.flash_min_var, width=10)
         self.flash_min_entry.grid(row=0, column=1, sticky="w", pady=SPACE_XS)
@@ -716,7 +772,7 @@ class App(_BaseTk):
         self.flash_mismatch_entry.grid(row=1, column=1, sticky="w", pady=SPACE_XS)
 
         cap3 = ttk.LabelFrame(advanced, text="CAP3", padding=SPACE_SM)
-        cap3.grid(row=2, column=1, sticky="nsew", pady=(0, SPACE_SM))
+        cap3.grid(row=3, column=1, sticky="nsew", pady=(0, SPACE_SM))
         ttk.Label(cap3, text="重叠长度 -o", style="Surface.TLabel").grid(row=0, column=0, sticky="w", padx=(0, SPACE_SM), pady=SPACE_XS)
         self.cap3_overlap_entry = ttk.Entry(cap3, textvariable=self.cap3_overlap_var, width=10)
         self.cap3_overlap_entry.grid(row=0, column=1, sticky="w", pady=SPACE_XS)
@@ -725,7 +781,7 @@ class App(_BaseTk):
         self.cap3_identity_entry.grid(row=1, column=1, sticky="w", pady=SPACE_XS)
 
         filters = ttk.LabelFrame(advanced, text="筛选与上限", padding=SPACE_SM)
-        filters.grid(row=3, column=0, sticky="nsew", padx=(0, SPACE_SM))
+        filters.grid(row=4, column=0, sticky="nsew", padx=(0, SPACE_SM))
         ttk.Label(filters, text="cluster 最小计数", style="Surface.TLabel").grid(row=0, column=0, sticky="w", padx=(0, SPACE_SM), pady=SPACE_XS)
         self.min_cluster_entry = ttk.Entry(filters, textvariable=self.min_cluster_count_var, width=10)
         self.min_cluster_entry.grid(row=0, column=1, sticky="w", pady=SPACE_XS)
@@ -740,7 +796,7 @@ class App(_BaseTk):
         ).grid(row=2, column=0, columnspan=2, sticky="ew", pady=(SPACE_XS, 0))
 
         primers = ttk.LabelFrame(advanced, text="引物", padding=SPACE_SM)
-        primers.grid(row=3, column=1, sticky="nsew")
+        primers.grid(row=4, column=1, sticky="nsew")
         self.primer_rows_frame = ttk.Frame(primers, style="Surface.TFrame")
         self.primer_rows_frame.grid(row=0, column=0, sticky="ew")
         self.primer_add_btn = ttk.Button(primers, text="增加引物", command=self._add_primer_row)
@@ -778,10 +834,10 @@ class App(_BaseTk):
             self._refresh_runtime()
 
     def _output_folder(self) -> Path | None:
-        raw = self.output_var.get().strip() or self._output_dir
+        raw = self.output_var.get().strip()
         if not raw:
             return None
-        return Path(raw)
+        return gui_artifact_dir(Path(raw), self.batch_name_var.get())
 
     def _on_output_changed(self) -> None:
         if self._batch_running:
@@ -819,8 +875,16 @@ class App(_BaseTk):
         else:
             input_text = self.input_var.get().strip() or "尚未选择"
         output_text = self.output_var.get().strip() or "尚未选择"
+        batch_name = self.batch_name_var.get().strip()
         self.overview_input_var.set(f"输入：{input_text}")
         self.overview_output_var.set(f"输出目录：{output_text}")
+        if batch_name:
+            self.overview_batch_var.set(f"批次名：{batch_name}")
+            write_text = str(Path(output_text) / batch_name) if output_text != "尚未选择" else "尚未选择"
+        else:
+            self.overview_batch_var.set("批次名：尚未填写")
+            write_text = output_text
+        self.overview_write_var.set(f"实际写入路径：{write_text}")
         scan = self.folder_scan
         if scan is None:
             self.overview_samples_var.set("样本：尚未扫描")
@@ -838,11 +902,55 @@ class App(_BaseTk):
         if self._batch_running:
             self.overview_run_var.set("上次运行：正在运行")
         elif summary_path is not None and summary_path.is_file():
-            self.overview_run_var.set("上次运行：输出目录中已有批次清单")
+            self.overview_run_var.set("上次运行：当前批次中已有批次清单")
         else:
             self.overview_run_var.set("上次运行：尚无结果")
         if self._restore_note:
             self.overview_run_var.set(self._restore_note)
+        self._refresh_history()
+
+    def _refresh_history(self) -> None:
+        for row in self.history_table.get_children():
+            self.history_table.delete(row)
+        self._history_batch_names = {}
+        raw = self.output_var.get().strip()
+        if not raw:
+            self.history_empty_var.set(HISTORY_NEED_OUTPUT)
+            self.history_empty_label.pack(anchor="w", pady=(SPACE_SM, 0))
+            return
+        records = list_analysis_records(Path(raw))
+        current = self.batch_name_var.get().strip()
+        for record in records:
+            item = self.history_table.insert(
+                "",
+                "end",
+                values=(
+                    record["label"],
+                    record["success"],
+                    record["failed"],
+                    record["skipped"],
+                    "有" if record["has_summary"] else "无",
+                ),
+            )
+            self._history_batch_names[item] = record["batch_name"]
+            if record["batch_name"] == current:
+                self.history_table.selection_set(item)
+        if records:
+            self.history_empty_label.pack_forget()
+        else:
+            self.history_empty_var.set(HISTORY_EMPTY)
+            self.history_empty_label.pack(anchor="w", pady=(SPACE_SM, 0))
+
+    def _open_history_record(self) -> None:
+        if self._batch_running:
+            return
+        selection = self.history_table.selection()
+        if not selection:
+            messagebox.showinfo(APP_NAME, "请先选择一条历史分析记录")
+            return
+        self.batch_name_var.set(self._history_batch_names.get(selection[0], ""))
+        self._persist_settings()
+        self._show_page("results")
 
     def _set_log_text(self, text: str) -> None:
         self.log_text.configure(state="normal")
@@ -1079,7 +1187,13 @@ class App(_BaseTk):
             options = AnalysisOptions()
         input_dir = "" if self.input_mode == "files" else self.input_var.get().strip()
         input_files = [str(path) for path in self.selected_files] if self.input_mode == "files" else []
-        save_settings(input_dir, self.output_var.get().strip(), options, input_files=input_files)
+        save_settings(
+            input_dir,
+            self.output_var.get().strip(),
+            options,
+            input_files=input_files,
+            batch_name=self.batch_name_var.get().strip(),
+        )
 
     def _restore_defaults(self) -> None:
         if self._batch_running:
@@ -1202,9 +1316,14 @@ class App(_BaseTk):
         if options is None:
             self._show_page("settings")
             return
-        if (self.input_mode != "files" and not self.input_var.get().strip()) or not output_dir:
-            messagebox.showerror(APP_NAME, "请选择输入和输出目录")
+        has_input = bool(self.selected_files) if self.input_mode == "files" else bool(self.input_var.get().strip())
+        if not has_input:
+            messagebox.showerror(APP_NAME, "请选择输入")
             self._show_page("import")
+            return
+        if not output_dir:
+            messagebox.showerror(APP_NAME, "请选择输出目录")
+            self._show_page("settings")
             return
         input_dir = ""
         input_files: list[Path] | None = None
@@ -1226,10 +1345,20 @@ class App(_BaseTk):
                 else:
                     raise BatchError(INVALID_INPUT)
             output_dir = str(prepare_output_dir(output_dir))
+            batch_name = validate_batch_name(self.batch_name_var.get())
+            if not batch_name:
+                batch_name = default_batch_name()
+            write_dir = gui_write_dir(Path(output_dir), batch_name)
+            if write_dir.exists() and not write_dir.is_dir():
+                raise BatchError("批次名路径不是文件夹")
             detect_toolchain()
         except BatchError as exc:
             messagebox.showerror(APP_NAME, str(exc))
+            if "批次名" in str(exc):
+                self._show_page("settings")
             return
+        self.batch_name_var.set(batch_name)
+        self._persist_settings()
 
         try:
             save_primer_config(options.primer_pairs)
@@ -1241,10 +1370,10 @@ class App(_BaseTk):
         self._refresh_pairing()
         overwrite = False
         if self.folder_scan is not None and any(
-            (Path(output_dir) / sample.sample).exists() for sample in self.folder_scan.samples
+            (write_dir / sample.sample).exists() for sample in self.folder_scan.samples
         ):
             overwrite = bool(
-                messagebox.askyesno(APP_NAME, "输出目录中已有样本结果。是否按当前参数重新分析并覆盖？")
+                messagebox.askyesno(APP_NAME, "该批次名文件夹中已有样本结果。是否按当前参数重新分析并覆盖？")
             )
 
         self.cancel_event.clear()
@@ -1254,7 +1383,7 @@ class App(_BaseTk):
         self._show_summary_placeholder()
         self._clear_qc_table()
         self._set_qc_empty("正在运行。完成后这里显示质控汇总。")
-        self._output_dir = output_dir
+        self._output_dir = str(write_dir)
         self._batch_running = True
         self.output_var.set(output_dir)
         self._batch_started_at = time.monotonic()
@@ -1269,7 +1398,7 @@ class App(_BaseTk):
         self._schedule_log_refresh()
         self.worker = threading.Thread(
             target=self._run,
-            args=(input_dir, output_dir, options, input_files, overwrite),
+            args=(input_dir, str(write_dir), options, input_files, overwrite),
             daemon=True,
         )
         self.worker.start()
@@ -1298,9 +1427,10 @@ class App(_BaseTk):
             )
             save_settings(
                 input_dir,
-                output_dir,
+                self.output_var.get().strip(),
                 options,
                 input_files=[str(path) for path in input_files] if input_files else [],
+                batch_name=self.batch_name_var.get().strip(),
             )
             save_primer_config(options.primer_pairs)
             self.after(0, lambda: self._finish(summary, None))
@@ -1481,9 +1611,11 @@ class App(_BaseTk):
         path = self.output_var.get().strip()
         if not path:
             messagebox.showinfo(APP_NAME, "请先选择输出目录")
+            self._show_page("settings")
             return
-        folder = Path(path)
-        folder.mkdir(parents=True, exist_ok=True)
+        output_dir = Path(path)
+        output_dir.mkdir(parents=True, exist_ok=True)
+        folder = gui_open_dir(output_dir, self.batch_name_var.get())
         if os.name == "nt":
             os.startfile(folder)  # type: ignore[attr-defined]
         else:

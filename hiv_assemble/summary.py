@@ -92,6 +92,81 @@ def read_qc_table(path: Path) -> list[list[str]]:
         return [list(row) for row in csv.reader(handle)]
 
 
+OLD_RESULT_LABEL = "旧结果"
+
+
+def _summary_mtime(folder: Path) -> float:
+    times = []
+    for name in ("batch_summary.csv", "batch_summary.txt"):
+        path = folder / name
+        if path.is_file():
+            times.append(path.stat().st_mtime)
+    return max(times) if times else 0.0
+
+
+def batch_status_counts(folder: Path) -> dict[str, int] | None:
+    csv_path = folder / "batch_summary.csv"
+    txt_path = folder / "batch_summary.txt"
+    if not csv_path.is_file() and not txt_path.is_file():
+        return None
+    counts = {"success": 0, "failed": 0, "skipped": 0, "not_run": 0}
+    if not csv_path.is_file():
+        return counts
+    rows = read_qc_table(csv_path)
+    if not rows:
+        return counts
+    headers = rows[0]
+    try:
+        status_index = headers.index("status")
+    except ValueError:
+        return counts
+    for row in rows[1:]:
+        if status_index >= len(row):
+            continue
+        status = row[status_index]
+        if status in counts:
+            counts[status] += 1
+    return counts
+
+
+def list_analysis_records(output_dir: Path | None) -> list[dict]:
+    if output_dir is None or not output_dir.is_dir():
+        return []
+    records: list[dict] = []
+    root_counts = batch_status_counts(output_dir)
+    if root_counts is not None:
+        records.append(
+            {
+                "batch_name": "",
+                "label": OLD_RESULT_LABEL,
+                "success": root_counts["success"],
+                "failed": root_counts["failed"],
+                "skipped": root_counts["skipped"],
+                "has_summary": True,
+                "mtime": _summary_mtime(output_dir),
+            }
+        )
+    for child in output_dir.iterdir():
+        if not child.is_dir():
+            continue
+        counts = batch_status_counts(child)
+        if counts is None:
+            continue
+        records.append(
+            {
+                "batch_name": child.name,
+                "label": child.name,
+                "success": counts["success"],
+                "failed": counts["failed"],
+                "skipped": counts["skipped"],
+                "has_summary": True,
+                "mtime": _summary_mtime(child),
+            }
+        )
+    records.sort(key=lambda item: item["mtime"], reverse=True)
+    return records
+
+
 def format_qc_display_row(headers: list[str], row: list[str]) -> list[str]:
     count_headers = {title for key, title in QC_COLUMNS if key in COUNT_KEYS}
     formatted = []
