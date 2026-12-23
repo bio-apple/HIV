@@ -136,7 +136,7 @@ def _run_fastp_pass(
         if cleanup is not None:
             shutil.rmtree(cleanup, ignore_errors=True)
     if not clean_r1.exists() or not clean_r2.exists() or not report.exists():
-        raise SampleError("fastp 未生成清洁读段或 JSON 报告")
+        raise SampleError("fastp 未生成清洁 reads 或 JSON 报告")
     return read_fastp_counts(report)
 
 

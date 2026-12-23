@@ -35,7 +35,7 @@ def run_flash(
         run_logged(command, log_path, cancel_event, env=None)
         merged = work_dir / "flash.extendedFrags.fastq"
         if not merged.exists():
-            raise SampleError("FLASH 未生成合并读段文件")
+            raise SampleError("FLASH 未生成合并 reads 文件")
         target = sample_dir / "flash.extendedFrags.fastq"
         if merged.resolve() != target.resolve():
             shutil.copy2(merged, target)

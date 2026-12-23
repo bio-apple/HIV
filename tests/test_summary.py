@@ -71,10 +71,10 @@ class SummaryTests(unittest.TestCase):
             "status",
             "note",
         ]
-        row = ["1", "595478", "699604", "250657", "7122", "5726", "17", "1", "success", "过滤前读段 595478"]
+        row = ["1", "595478", "699604", "250657", "7122", "5726", "17", "1", "success", "过滤前 reads 595478"]
         self.assertEqual(
             format_qc_display_row(headers, row),
-            ["1", "595,478", "699,604", "250,657", "7,122", "5,726", "17", "1", "success", "过滤前读段 595478"],
+            ["1", "595,478", "699,604", "250,657", "7,122", "5,726", "17", "1", "success", "过滤前 reads 595478"],
         )
         self.assertEqual(format_qc_display_row(headers, ["S2", "", "", "", "", "", "", "", "skipped", ""]), ["S2", "", "", "", "", "", "", "", "skipped", ""])
 

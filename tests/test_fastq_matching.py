@@ -182,7 +182,7 @@ class HeaderValidationTests(unittest.TestCase):
             write_fastq(r2, [("@OTHER", "TGCA")])
             with self.assertRaises(SampleError) as caught:
                 validate_pair(r1, r2, sample_name="HIV002")
-            self.assertIn("读段标识不一致", str(caught.exception))
+            self.assertIn("reads 标识不一致", str(caught.exception))
 
             write_fastq(r1, [("@READ1/2", "ACGT")], gz=True)
             write_fastq(r2, [("@READ1/2", "TGCA")])
@@ -200,7 +200,7 @@ class HeaderValidationTests(unittest.TestCase):
             write_fastq(r2, [("@READ1/2", "TGCA")])
             with self.assertRaises(SampleError) as caught:
                 validate_pair(r1, r2, sample_name="Sample1")
-            self.assertIn("读段数量不一致", str(caught.exception))
+            self.assertIn("reads 数量不一致", str(caught.exception))
 
             (folder / "bad_R1.fastq").write_text("@READ1\nACGT\n+\n", encoding="ascii")
             write_fastq(r2, [("@READ1", "TGCA")])

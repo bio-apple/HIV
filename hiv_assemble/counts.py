@@ -105,7 +105,7 @@ def _read_ace_members(ace_path: Path) -> dict[str, list[str]]:
         elif line.startswith("RD ") and current:
             parts = line.split()
             if len(parts) < 2:
-                raise SampleError("ACE 文件中的读段标题无效")
+                raise SampleError("ACE 文件中的 reads 标题无效")
             members[current].append(parts[1])
     if not members:
         raise SampleError("ACE 文件中没有 contig")

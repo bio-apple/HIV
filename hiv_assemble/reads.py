@@ -120,7 +120,7 @@ def validate_pair(
                         raise CancelledError("用户取消")
                     count1 += 1
             raise SampleError(
-                f"{who} 的 R1 和 R2 读段数量不一致：{r1.name} 有 {count1} 条，{r2.name} 有 {count2} 条"
+                f"{who} 的 R1 和 R2 reads 数量不一致：{r1.name} 有 {count1} 条，{r2.name} 有 {count2} 条"
             )
         count += 1
         if limit is not None and checked >= limit:
@@ -129,23 +129,23 @@ def validate_pair(
         info1 = parse_header(rec1[0])
         info2 = parse_header(rec2[0])
         if info1.contradictory or info2.contradictory:
-            raise SampleError(f"{who}: FASTQ 标题中的读段方向互相矛盾。")
+            raise SampleError(f"{who}: FASTQ 标题中的 reads 方向互相矛盾。")
         if info1.read_id != info2.read_id:
-            raise SampleError(f"{who}: R1 和 R2 读段标识不一致。")
+            raise SampleError(f"{who}: R1 和 R2 reads 标识不一致。")
         if info1.direction is not None:
             saw_direction = True
             if info1.direction != 1:
-                raise SampleError(f"{who}: R1 文件中的读段被标记为 Read {info1.direction}。")
+                raise SampleError(f"{who}: R1 文件中的 reads 被标记为 Read {info1.direction}。")
         if info2.direction is not None:
             saw_direction = True
             if info2.direction != 2:
-                raise SampleError(f"{who}: R2 文件中的读段被标记为 Read {info2.direction}。")
+                raise SampleError(f"{who}: R2 文件中的 reads 被标记为 Read {info2.direction}。")
     if count == 0:
         if after_qc and sample_name:
-            raise SampleError(f"样本 {sample_name} 在质量控制后没有剩余读段")
-        raise SampleError(f"{who} 的 FASTQ 中没有读段" if sample_name else "FASTQ 中没有读段")
+            raise SampleError(f"样本 {sample_name} 在质量控制后没有剩余 reads")
+        raise SampleError(f"{who} 的 FASTQ 中没有 reads" if sample_name else "FASTQ 中没有 reads")
     if not saw_direction:
-        warnings.append(f"{who}: 标题没有读段方向标记，已按读段标识核对，无法确认 R1/R2 方向。")
+        warnings.append(f"{who}: 标题没有 reads 方向标记，已按 reads 标识核对，无法确认 R1/R2 方向。")
     return count, warnings
 
 

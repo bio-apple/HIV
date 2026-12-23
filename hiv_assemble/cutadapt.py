@@ -109,7 +109,7 @@ def run_cutadapt(
     finally:
         shutil.rmtree(temp_dir, ignore_errors=True)
     if not out_r1.exists() or not out_r2.exists() or not report.exists():
-        raise SampleError("cutadapt 未生成去引物读段或 JSON 报告")
+        raise SampleError("cutadapt 未生成去引物 reads 或 JSON 报告")
     return out_r1, out_r2, kept_pairs, input_pairs - kept_pairs
 
 
@@ -158,7 +158,7 @@ def _run_cutadapt_pair(
         if cleanup is not None:
             shutil.rmtree(cleanup, ignore_errors=True)
     if not out_r1.exists() or not out_r2.exists() or not report.exists():
-        raise SampleError("cutadapt 未生成去引物读段或 JSON 报告")
+        raise SampleError("cutadapt 未生成去引物 reads 或 JSON 报告")
     return read_cutadapt_counts(report)
 
 
@@ -175,7 +175,7 @@ def _collect_trimmed_pairs(
     for rec1, rec2 in zip(left, right):
         key = read_id_key(rec1[0])
         if key != read_id_key(rec2[0]):
-            raise SampleError("去引物后的 R1 和 R2 读段标识不一致")
+            raise SampleError("去引物后的 R1 和 R2 reads 标识不一致")
         if key in kept_r1:
             continue
         kept_r1[key] = rec1

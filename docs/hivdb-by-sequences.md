@@ -7,7 +7,7 @@
 相邻入口：
 
 - 突变列表：[by-patterns](https://hivdb.stanford.edu/hivdb/by-patterns/)
-- NGS 读段：[by-reads](https://hivdb.stanford.edu/hivdb/by-reads/)
+- NGS reads：[by-reads](https://hivdb.stanford.edu/hivdb/by-reads/)
 
 ## 输入与输出
 

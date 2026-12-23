@@ -15,11 +15,11 @@ CAP3 仅限非营利使用。出处见 `tools/README.md` 和程序“关于”�
 ## 分析流程
 
 1. 扫描输入文件夹这一层，或只处理选中的 FASTQ 文件，按文件名配对 R1/R2。同一文库的多条泳道和分块归入同一样本。选中的文件可以来自不同文件夹；未选中的同目录文件不进入分析。
-2. 核对 FASTQ 完整性、gzip、扩展名、读段数量、读段标识和方向。多泳道或分块先逐对核对，再核对拼接后的总数。
+2. 核对 FASTQ 完整性、gzip、扩展名、reads 数量、reads 标识和方向。多泳道或分块先逐对核对，再核对拼接后的总数。
 3. 用 fastp 做两轮质控。
-4. 若提供了引物，用 cutadapt 切除引物。匹配不上，或切除后任一条短于 75 bp 的读段对会丢掉。未提供引物时跳过。
-5. 用 FLASH 合并双端读段。
-6. 去掉短于 500 bp 的合并读段，再用 cd-hit-est 去冗余。完全相同、整段包含、以及反向互补的序列归入同一 cluster。
+4. 若提供了引物，用 cutadapt 切除引物。匹配不上，或切除后任一条短于 75 bp 的 read pairs 会丢掉。未提供引物时跳过。
+5. 用 FLASH 合并双端 reads。
+6. 去掉短于 500 bp 的合并 reads，再用 cd-hit-est 去冗余。完全相同、整段包含、以及反向互补的序列归入同一 cluster。
 7. 只保留 cluster 计数达到阈值的代表序列。
 8. 用 CAP3 组装。主交付物是 `{样本名}.contigs.fasta`。
 
@@ -50,9 +50,9 @@ CAP3 仅限非营利使用。出处见 `tools/README.md` 和程序“关于”�
 - `sample_summary.csv`：该样本的质控汇总，可用 Excel 打开
 - `versions.txt`：实际使用的工具版本
 - `parameters.txt`：本轮实际使用的分析参数
-- 其余为清洁读段、质控报告、合并结果、去冗余结果和日志
+- 其余为清洁 reads、质控报告、合并结果、去冗余结果和日志
 
-质控汇总表头使用英文：`sample`、`raw_read_pairs`、`clean_reads`、`primer_kept_pairs`、`merged_reads`、`unique_sequences`、`filtered_sequences`、`contigs`、`status`、`note`。`raw_read_pairs` 是第一轮 fastp 过滤前的读段对数；`clean_reads` 是第二轮 fastp 之后的总读段条数。已完成的步骤写实际数字，包括 0；未做到的步骤留空。文件中的计数是纯数字，并用逗号分列、带 BOM 的 UTF-8 写出，便于 Excel 直接打开。图形界面的批次质控汇总表把这七个计数列显示为带逗号的三位分隔。
+质控汇总表头使用英文：`sample`、`raw_read_pairs`、`clean_reads`、`primer_kept_pairs`、`merged_reads`、`unique_sequences`、`filtered_sequences`、`contigs`、`status`、`note`。`raw_read_pairs` 是第一轮 fastp 过滤前的 read pairs 数；`clean_reads` 是第二轮 fastp 之后的总 reads 条数。已完成的步骤写实际数字，包括 0；未做到的步骤留空。文件中的计数是纯数字，并用逗号分列、带 BOM 的 UTF-8 写出，便于 Excel 直接打开。图形界面的批次质控汇总表把这七个计数列显示为带逗号的三位分隔。
 
 分析结束后可以修改参数，再对同一输出目录重新分析。若已有样本结果，界面会询问是否覆盖。
 

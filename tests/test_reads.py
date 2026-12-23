@@ -35,7 +35,7 @@ class ReadTests(unittest.TestCase):
             write_fastq(r2, [("@r1/2", "ACGT")])
             with self.assertRaises(SampleError) as caught:
                 validate_pair(r1, r2, sample_name="Sample1")
-            self.assertIn("样本 Sample1 的 R1 和 R2 读段数量不一致", str(caught.exception))
+            self.assertIn("样本 Sample1 的 R1 和 R2 reads 数量不一致", str(caught.exception))
             self.assertIn("a_R1.fastq.gz 有 2 条", str(caught.exception))
             self.assertIn("a_R2.fastq 有 1 条", str(caught.exception))
 

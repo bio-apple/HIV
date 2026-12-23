@@ -100,7 +100,7 @@ class PipelineTests(unittest.TestCase):
             self.assertIn("--cut_front_window_size 4", (out / "B_ok" / "fastp.log").read_text(encoding="utf-8"))
             self.assertIn("--cut_tail_window_size 1", (out / "B_ok" / "fastp2.log").read_text(encoding="utf-8"))
             self.assertTrue((out / "B_ok" / "flash.extendedFrags.fastq").exists())
-            self.assertIn("过滤前读段", summary)
+            self.assertIn("过滤前 reads", summary)
             self.assertIn("成功:", summary)
             self.assertIn("B_ok", summary)
             self.assertIn("A_bad", summary)
@@ -190,7 +190,7 @@ class PipelineTests(unittest.TestCase):
             self.assertTrue((out / "Good" / "Good.contigs.fasta").exists())
             log = (out / "batch.log").read_text(encoding="utf-8")
             self.assertIn(
-                "[ERROR] 样本 Sample1 的 R1 和 R2 读段数量不一致",
+                "[ERROR] 样本 Sample1 的 R1 和 R2 reads 数量不一致",
                 log,
             )
 
@@ -279,7 +279,7 @@ class PipelineTests(unittest.TestCase):
             self.assertTrue((out / "P1" / "primer.log").exists())
             self.assertTrue((out / "P1" / "cutadapt.log").exists())
             self.assertTrue((out / "P1" / "P1.cutadapt.json").exists())
-            self.assertIn("去引物后读段对 1", summary)
+            self.assertIn("去引物后 read pairs 1", summary)
             primer_row = _read_csv(out / "P1" / "sample_summary.csv")[0]
             self.assertEqual(primer_row["primer_kept_pairs"], "1")
             self.assertEqual(primer_row["status"], "success")
@@ -358,13 +358,13 @@ class PipelineTests(unittest.TestCase):
             self.assertEqual(bad["merged_reads"], "0")
             self.assertEqual(bad["unique_sequences"], "")
             self.assertEqual(bad["status"], "failed")
-            self.assertIn("FLASH 没有合并出任何读段", bad["note"])
+            self.assertIn("FLASH 没有合并出任何 reads", bad["note"])
 
             failed = batch_rows["Sample1"]
             self.assertEqual(failed["raw_read_pairs"], "")
             self.assertEqual(failed["clean_reads"], "")
             self.assertEqual(failed["status"], "failed")
-            self.assertIn("读段数量不一致", failed["note"])
+            self.assertIn("reads 数量不一致", failed["note"])
             self.assertTrue((out / "Sample1" / "sample_summary.csv").exists())
 
             run_batch(

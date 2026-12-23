@@ -60,7 +60,7 @@ from hiv_assemble.versions import (
 
 ABOUT_TEXT = f"""HIVAmpliconAssemble
 
-用途：对 HIV 扩增子 Illumina 双端读段依次做 fastp 质控、cutadapt 引物切除、FLASH 双端合并、cd-hit-est 去冗余和 CAP3 组装，输出 contig FASTA。
+用途：对 HIV 扩增子 Illumina 双端 reads 依次做 fastp 质控、cutadapt 引物切除、FLASH 双端合并、cd-hit-est 去冗余和 CAP3 组装，输出 contig FASTA。
 默认只把 cluster 计数达到 10 的代表序列交给 CAP3。CAP3 默认重叠长度下限为 40，重叠一致性为 90。
 
 FLASH {FLASH_VERSION}
@@ -425,7 +425,7 @@ class App(_BaseTk):
         self.max_unique_entry.grid(row=1, column=1, sticky="w", pady=SPACE_XS)
         ttk.Label(
             filters,
-            text="超过上限会失败，建议先检查扩增子多样性或过滤低质量读段",
+            text="超过上限会失败，建议先检查扩增子多样性或过滤低质量 reads",
             style="Hint.TLabel",
             wraplength=400,
         ).grid(row=2, column=0, columnspan=2, sticky="ew", pady=(SPACE_XS, 0))
@@ -1041,7 +1041,7 @@ class App(_BaseTk):
             self._set_qc_empty("质控汇总是空的。可打开输出目录核对 batch_summary.csv。")
 
     def _primer_hint(self) -> str:
-        return "每一对都必须同时填写正向引物和反向引物。全部留空则跳过去引物。可使用兼并碱基，例如 Y、R、K。读段对匹配其中一对即保留，并按列表靠前的一对切除。"
+        return "每一对都必须同时填写正向引物和反向引物。全部留空则跳过去引物。可使用兼并碱基，例如 Y、R、K。read pairs 匹配其中一对即保留，并按列表靠前的一对切除。"
 
     def _raw_primer_pairs(self) -> list[tuple[str, str]]:
         return [(row["forward"].get(), row["reverse"].get()) for row in self._primer_rows]

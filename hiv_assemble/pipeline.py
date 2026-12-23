@@ -158,7 +158,7 @@ def run_batch(
 
 
 def _run_sample(sample, sample_dir, options, tools, progress, cancel_event, index, total, runtime, logger, qc) -> str:
-    _report(progress, sample.name, "核对读段", index, total, runtime)
+    _report(progress, sample.name, "核对 reads", index, total, runtime)
     r1, r2 = _prepare_sample_reads(sample, sample_dir, options, cancel_event, qc, logger)
 
     _report(progress, sample.name, "质量控制", index, total, runtime)
@@ -168,12 +168,12 @@ def _run_sample(sample, sample_dir, options, tools, progress, cancel_event, inde
     if before % 2:
         if after is not None:
             qc["clean_reads"] = after
-        raise SampleError(f"样本 {sample.name} 的过滤前总读段数 {before} 不是偶数，无法计为读段对")
+        raise SampleError(f"样本 {sample.name} 的过滤前总 reads 数 {before} 不是偶数，无法计为 read pairs")
     qc["raw_pairs"] = before // 2
     if after is not None:
         qc["clean_reads"] = after
     if after is None or after == 0:
-        raise SampleError(f"样本 {sample.name} 在质量控制后没有剩余读段")
+        raise SampleError(f"样本 {sample.name} 在质量控制后没有剩余 reads")
     _count, warnings = validate_pair(
         clean_r1,
         clean_r2,
@@ -215,7 +215,7 @@ def _run_sample(sample, sample_dir, options, tools, progress, cancel_event, inde
         )
         logger.info("样本 %s 去引物后保留 %s 对，丢掉 %s 对", sample.name, kept, dropped)
         if kept == 0:
-            raise SampleError(f"样本 {sample.name} 在去引物后没有剩余读段")
+            raise SampleError(f"样本 {sample.name} 在去引物后没有剩余 reads")
         _count, warnings = validate_pair(
             merge_r1,
             merge_r2,
@@ -226,20 +226,20 @@ def _run_sample(sample, sample_dir, options, tools, progress, cancel_event, inde
             cancel_event=cancel_event,
         )
         _record_warnings(qc, warnings, logger)
-        primer_note = f"，去引物后读段对 {kept}"
+        primer_note = f"，去引物后 read pairs {kept}"
 
     _report(progress, sample.name, "FLASH 合并", index, total, runtime)
     merged_fastq = run_flash(tools, merge_r1, merge_r2, sample_dir, cancel_event, options)
     sequences = fastq_to_fasta_sequences(merged_fastq)
     qc["merged"] = len(sequences)
     if not sequences:
-        raise SampleError("FLASH 没有合并出任何读段")
+        raise SampleError("FLASH 没有合并出任何 reads")
 
     merged_fasta = sample_dir / "merged.fasta"
     write_fasta(merged_fasta, [(f"merged{i}", seq) for i, seq in enumerate(sequences, start=1)])
     kept = [(f"merged{i}", seq) for i, seq in enumerate(sequences, start=1) if len(seq) >= MERGED_MIN_LENGTH]
     if not kept:
-        raise SampleError(f"去掉短于 {MERGED_MIN_LENGTH} bp 的序列后没有剩余合并读段")
+        raise SampleError(f"去掉短于 {MERGED_MIN_LENGTH} bp 的序列后没有剩余合并 reads")
     cdhit_fasta = sample_dir / "merged.long.fasta"
     write_fasta(cdhit_fasta, kept)
 
@@ -279,7 +279,7 @@ def _run_sample(sample, sample_dir, options, tools, progress, cancel_event, inde
     )
     write_fasta(sample_dir / f"{sample.name}.contigs.fasta", records)
     qc["contigs"] = len(records)
-    return f"过滤前读段 {before}，过滤后读段 {after}{primer_note}"
+    return f"过滤前 reads {before}，过滤后 reads {after}{primer_note}"
 
 
 def _prepare_sample_reads(sample, sample_dir, options, cancel_event, qc, logger) -> tuple[Path, Path]:

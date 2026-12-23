@@ -34,11 +34,11 @@ def scan_fastq_files(paths: list[Path]) -> FolderScan:
             continue
         if info == "index":
             result.index_files.append(path)
-            result.notes.append(f"索引读段文件，未进入分析: {path.name}")
+            result.notes.append(f"索引 reads 文件，未进入分析: {path.name}")
             continue
         if info == "ambiguous":
             result.ambiguous_files.append(path)
-            result.notes.append(f"无法确定读段方向，请使用手动配对: {path.name}")
+            result.notes.append(f"无法确定 reads 方向，请使用手动配对: {path.name}")
             continue
         if info == "unparsed":
             if looks_like_fastq(path.name):
