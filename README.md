@@ -28,7 +28,7 @@ CAP3 仅限非营利使用。出处见 `tools/README.md` 和程序“关于”�
 ## 默认参数
 
 - FLASH：`-m 10 -x 0`
-- CAP3：`-o 40 -p 100`
+- CAP3：`-o 40 -p 90`
 - 合并后最短长度：500 bp
 - cluster 最小计数：10
 - 组装前序列上限：20000
@@ -51,7 +51,7 @@ CAP3 仅限非营利使用。出处见 `tools/README.md` 和程序“关于”�
 - `versions.txt`：实际使用的工具版本
 - 其余为清洁读段、质控报告、合并结果、去冗余结果和日志
 
-质控汇总列出原始读段对、清洁读段、去引物保留读段对、合并读段、去冗余序列、筛选后序列、contig 数、状态和说明。原始读段对是第一轮 fastp 过滤前的读段对数；清洁读段是第二轮 fastp 之后的总读段条数。已完成的步骤写实际数字，包括 0；未做到的步骤留空。
+质控汇总表头使用英文：`sample`、`raw_read_pairs`、`clean_reads`、`primer_kept_pairs`、`merged_reads`、`unique_sequences`、`filtered_sequences`、`contigs`、`status`、`note`。`raw_read_pairs` 是第一轮 fastp 过滤前的读段对数；`clean_reads` 是第二轮 fastp 之后的总读段条数。已完成的步骤写实际数字，包括 0；未做到的步骤留空。
 
 ## 开发环境运行
 

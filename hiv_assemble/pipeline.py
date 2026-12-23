@@ -95,7 +95,7 @@ def run_batch(
                     "sample": sample.name,
                     "status": "skipped",
                     "reason": "结果目录已存在，未覆盖",
-                    "note": "结果目录已存在，未覆盖",
+                    "note": "result directory already exists, not overwritten",
                 }
                 logger.info("跳过样本 %s：结果目录已存在，未覆盖", sample.name)
                 continue
@@ -339,8 +339,8 @@ def _mark_remaining_cancelled(rows: list[dict], start: int) -> None:
     for row in rows[start:]:
         if row["status"] == "pending":
             row["status"] = "pending"
-            row["reason"] = "未运行"
-            row["note"] = "未运行"
+            row["reason"] = "not run"
+            row["note"] = "not run"
 
 
 def _empty_batch_message(unpaired: list[str], conflicts: list[str]) -> str:

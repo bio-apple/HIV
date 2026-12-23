@@ -4,22 +4,22 @@ import csv
 from pathlib import Path
 
 QC_COLUMNS = (
-    ("sample", "样本名"),
-    ("raw_pairs", "原始读段对"),
-    ("clean_reads", "清洁读段"),
-    ("primer_pairs", "去引物保留读段对"),
-    ("merged", "合并读段"),
-    ("unique", "去冗余序列"),
-    ("filtered", "筛选后序列"),
-    ("contigs", "contig 数"),
-    ("status_text", "状态"),
-    ("note", "说明"),
+    ("sample", "sample"),
+    ("raw_pairs", "raw_read_pairs"),
+    ("clean_reads", "clean_reads"),
+    ("primer_pairs", "primer_kept_pairs"),
+    ("merged", "merged_reads"),
+    ("unique", "unique_sequences"),
+    ("filtered", "filtered_sequences"),
+    ("contigs", "contigs"),
+    ("status_text", "status"),
+    ("note", "note"),
 )
 STATUS_TEXT = {
-    "success": "成功",
-    "failed": "失败",
-    "skipped": "跳过",
-    "pending": "未运行",
+    "success": "success",
+    "failed": "failed",
+    "skipped": "skipped",
+    "pending": "not_run",
 }
 COUNT_KEYS = (
     "raw_pairs",

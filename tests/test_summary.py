@@ -21,33 +21,33 @@ class SummaryTests(unittest.TestCase):
             self.assertEqual(
                 table[0],
                 [
-                    "样本名",
-                    "原始读段对",
-                    "清洁读段",
-                    "去引物保留读段对",
-                    "合并读段",
-                    "去冗余序列",
-                    "筛选后序列",
-                    "contig 数",
-                    "状态",
-                    "说明",
+                    "sample",
+                    "raw_read_pairs",
+                    "clean_reads",
+                    "primer_kept_pairs",
+                    "merged_reads",
+                    "unique_sequences",
+                    "filtered_sequences",
+                    "contigs",
+                    "status",
+                    "note",
                 ],
             )
             self.assertEqual(table[1][0], "S1")
             self.assertEqual(table[1][1:8], ["", "", "", "", "", "", ""])
-            self.assertEqual(table[1][8:], ["失败", "核对失败"])
+            self.assertEqual(table[1][8:], ["failed", "核对失败"])
 
             batch = Path(tmp) / "batch_summary.tsv"
             write_batch_qc_summary(
                 batch,
                 [
                     row,
-                    {"sample": "S2", "status": "pending", "note": "未运行"},
+                    {"sample": "S2", "status": "pending", "note": "not run"},
                 ],
             )
             pending = read_qc_table(batch)[2]
             self.assertEqual(pending[0], "S2")
-            self.assertEqual(pending[8:], ["未运行", "未运行"])
+            self.assertEqual(pending[8:], ["not_run", "not run"])
 
 
 if __name__ == "__main__":

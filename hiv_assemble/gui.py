@@ -40,7 +40,7 @@ from hiv_assemble.versions import (
 ABOUT_TEXT = f"""HIVAmpliconAssemble
 
 用途：对 HIV 扩增子 Illumina 双端读段依次做 fastp 质控、cutadapt 引物切除、FLASH 双端合并、cd-hit-est 去冗余和 CAP3 组装，输出 contig FASTA。
-默认只把 cluster 计数达到 10 的代表序列交给 CAP3。CAP3 默认重叠长度下限为 40，重叠一致性为 100。
+默认只把 cluster 计数达到 10 的代表序列交给 CAP3。CAP3 默认重叠长度下限为 40，重叠一致性为 90。
 
 FLASH {FLASH_VERSION}
 出处：https://ccb.jhu.edu/software/FLASH/
@@ -250,14 +250,14 @@ class App(_BaseTk):
         self.qc_table = ttk.Treeview(qc_frame, columns=qc_columns, show="headings", height=6)
         qc_widths = {
             "sample": 110,
-            "raw_pairs": 90,
-            "clean_reads": 80,
-            "primer_pairs": 130,
-            "merged": 80,
-            "unique": 90,
-            "filtered": 90,
+            "raw_pairs": 120,
+            "clean_reads": 100,
+            "primer_pairs": 140,
+            "merged": 110,
+            "unique": 140,
+            "filtered": 140,
             "contigs": 80,
-            "status_text": 70,
+            "status_text": 80,
             "note": 260,
         }
         for key, title in QC_COLUMNS:

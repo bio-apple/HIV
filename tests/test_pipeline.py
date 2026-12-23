@@ -246,8 +246,8 @@ class PipelineTests(unittest.TestCase):
             self.assertTrue((out / "P1" / "P1.cutadapt.json").exists())
             self.assertIn("去引物后读段对 1", summary)
             primer_row = _read_tsv(out / "P1" / "sample_summary.tsv")[0]
-            self.assertEqual(primer_row["去引物保留读段对"], "1")
-            self.assertEqual(primer_row["状态"], "成功")
+            self.assertEqual(primer_row["primer_kept_pairs"], "1")
+            self.assertEqual(primer_row["status"], "success")
             log = (out / "P1" / "primer.log").read_text(encoding="utf-8")
             self.assertIn("tool cutadapt", log)
             self.assertIn("kept_pairs 1", log)
@@ -283,9 +283,9 @@ class PipelineTests(unittest.TestCase):
             self.assertIn("失败:", summary)
             self.assertIn("筛选后序列条数为 2，超过上限 1", summary)
             rows = _read_tsv(out / "LIM" / "sample_summary.tsv")
-            self.assertEqual(rows[0]["筛选后序列"], "2")
-            self.assertEqual(rows[0]["contig 数"], "")
-            self.assertEqual(rows[0]["状态"], "失败")
+            self.assertEqual(rows[0]["filtered_sequences"], "2")
+            self.assertEqual(rows[0]["contigs"], "")
+            self.assertEqual(rows[0]["status"], "failed")
 
     def test_qc_summaries_for_success_failure_and_skip(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -304,32 +304,32 @@ class PipelineTests(unittest.TestCase):
             run_batch(inp, out, toolchain=self.toolchain(), options=AnalysisOptions(min_cluster_count=1))
             batch_path = out / "batch_summary.tsv"
             self.assertTrue(batch_path.read_bytes().startswith(b"\xef\xbb\xbf"))
-            batch_rows = {row["样本名"]: row for row in _read_tsv(batch_path)}
+            batch_rows = {row["sample"]: row for row in _read_tsv(batch_path)}
             ok = batch_rows["B_ok"]
-            self.assertEqual(ok["原始读段对"], "2")
-            self.assertEqual(ok["清洁读段"], "4")
-            self.assertEqual(ok["去引物保留读段对"], "")
-            self.assertEqual(ok["合并读段"], "2")
-            self.assertEqual(ok["去冗余序列"], "1")
-            self.assertEqual(ok["筛选后序列"], "1")
-            self.assertEqual(ok["contig 数"], "1")
-            self.assertEqual(ok["状态"], "成功")
-            self.assertEqual(ok["说明"], "")
+            self.assertEqual(ok["raw_read_pairs"], "2")
+            self.assertEqual(ok["clean_reads"], "4")
+            self.assertEqual(ok["primer_kept_pairs"], "")
+            self.assertEqual(ok["merged_reads"], "2")
+            self.assertEqual(ok["unique_sequences"], "1")
+            self.assertEqual(ok["filtered_sequences"], "1")
+            self.assertEqual(ok["contigs"], "1")
+            self.assertEqual(ok["status"], "success")
+            self.assertEqual(ok["note"], "")
             self.assertEqual(_read_tsv(out / "B_ok" / "sample_summary.tsv")[0], ok)
 
             bad = batch_rows["A_bad"]
-            self.assertEqual(bad["原始读段对"], "2")
-            self.assertEqual(bad["清洁读段"], "4")
-            self.assertEqual(bad["合并读段"], "0")
-            self.assertEqual(bad["去冗余序列"], "")
-            self.assertEqual(bad["状态"], "失败")
-            self.assertIn("FLASH 没有合并出任何读段", bad["说明"])
+            self.assertEqual(bad["raw_read_pairs"], "2")
+            self.assertEqual(bad["clean_reads"], "4")
+            self.assertEqual(bad["merged_reads"], "0")
+            self.assertEqual(bad["unique_sequences"], "")
+            self.assertEqual(bad["status"], "failed")
+            self.assertIn("FLASH 没有合并出任何读段", bad["note"])
 
             failed = batch_rows["Sample1"]
-            self.assertEqual(failed["原始读段对"], "")
-            self.assertEqual(failed["清洁读段"], "")
-            self.assertEqual(failed["状态"], "失败")
-            self.assertIn("读段数量不一致", failed["说明"])
+            self.assertEqual(failed["raw_read_pairs"], "")
+            self.assertEqual(failed["clean_reads"], "")
+            self.assertEqual(failed["status"], "failed")
+            self.assertIn("读段数量不一致", failed["note"])
             self.assertTrue((out / "Sample1" / "sample_summary.tsv").exists())
 
             run_batch(
@@ -339,11 +339,11 @@ class PipelineTests(unittest.TestCase):
                 toolchain=self.toolchain(),
                 options=AnalysisOptions(min_cluster_count=1),
             )
-            skipped = {row["样本名"]: row for row in _read_tsv(out / "batch_summary.tsv")}
-            self.assertEqual(skipped["B_ok"]["状态"], "跳过")
-            self.assertEqual(skipped["B_ok"]["原始读段对"], "")
-            self.assertEqual(skipped["B_ok"]["说明"], "结果目录已存在，未覆盖")
-            self.assertEqual(_read_tsv(out / "B_ok" / "sample_summary.tsv")[0]["状态"], "成功")
+            skipped = {row["sample"]: row for row in _read_tsv(out / "batch_summary.tsv")}
+            self.assertEqual(skipped["B_ok"]["status"], "skipped")
+            self.assertEqual(skipped["B_ok"]["raw_read_pairs"], "")
+            self.assertEqual(skipped["B_ok"]["note"], "result directory already exists, not overwritten")
+            self.assertEqual(_read_tsv(out / "B_ok" / "sample_summary.tsv")[0]["status"], "success")
 
     def test_default_count_filter_writes_zero_filtered(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -354,10 +354,10 @@ class PipelineTests(unittest.TestCase):
             write_pair(inp, "LOW")
             run_batch(inp, out, toolchain=self.toolchain())
             row = _read_tsv(out / "LOW" / "sample_summary.tsv")[0]
-            self.assertEqual(row["去冗余序列"], "1")
-            self.assertEqual(row["筛选后序列"], "0")
-            self.assertEqual(row["contig 数"], "")
-            self.assertEqual(row["状态"], "失败")
+            self.assertEqual(row["unique_sequences"], "1")
+            self.assertEqual(row["filtered_sequences"], "0")
+            self.assertEqual(row["contigs"], "")
+            self.assertEqual(row["status"], "failed")
 
     def test_header_warning_goes_to_note(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -377,8 +377,8 @@ class PipelineTests(unittest.TestCase):
             )
             run_batch(inp, out, toolchain=self.toolchain(), options=AnalysisOptions(min_cluster_count=1))
             row = _read_tsv(out / "WARN" / "sample_summary.tsv")[0]
-            self.assertEqual(row["状态"], "成功")
-            self.assertIn("无法确认 R1/R2 方向", row["说明"])
+            self.assertEqual(row["status"], "success")
+            self.assertIn("无法确认 R1/R2 方向", row["note"])
 
     def test_odd_raw_reads_fail(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -410,10 +410,10 @@ class PipelineTests(unittest.TestCase):
             tools.fastp_command = ["python3", str(fake)]
             run_batch(inp, out, toolchain=tools, options=AnalysisOptions(min_cluster_count=1))
             row = _read_tsv(out / "ODD" / "sample_summary.tsv")[0]
-            self.assertEqual(row["原始读段对"], "")
-            self.assertEqual(row["清洁读段"], "4")
-            self.assertEqual(row["状态"], "失败")
-            self.assertIn("不是偶数", row["说明"])
+            self.assertEqual(row["raw_read_pairs"], "")
+            self.assertEqual(row["clean_reads"], "4")
+            self.assertEqual(row["status"], "failed")
+            self.assertIn("不是偶数", row["note"])
 
     def test_cancel_writes_partial_and_pending_rows(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -438,14 +438,14 @@ class PipelineTests(unittest.TestCase):
                 progress=progress,
                 cancel_event=cancel,
             )
-            rows = {row["样本名"]: row for row in _read_tsv(out / "batch_summary.tsv")}
-            self.assertEqual(rows["A_ok"]["状态"], "成功")
-            self.assertEqual(rows["B_stop"]["状态"], "失败")
-            self.assertEqual(rows["B_stop"]["说明"], "用户取消")
-            self.assertEqual(rows["B_stop"]["原始读段对"], "")
+            rows = {row["sample"]: row for row in _read_tsv(out / "batch_summary.tsv")}
+            self.assertEqual(rows["A_ok"]["status"], "success")
+            self.assertEqual(rows["B_stop"]["status"], "failed")
+            self.assertEqual(rows["B_stop"]["note"], "用户取消")
+            self.assertEqual(rows["B_stop"]["raw_read_pairs"], "")
             self.assertTrue((out / "B_stop" / "sample_summary.tsv").exists())
-            self.assertEqual(rows["C_wait"]["状态"], "未运行")
-            self.assertEqual(rows["C_wait"]["说明"], "未运行")
+            self.assertEqual(rows["C_wait"]["status"], "not_run")
+            self.assertEqual(rows["C_wait"]["note"], "not run")
             self.assertFalse((out / "C_wait").exists())
 
 
