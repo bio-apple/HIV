@@ -53,6 +53,9 @@ class PrimerTests(unittest.TestCase):
             write_fastq(r2, [("@keep/2", good_r2), ("@drop/2", good_r2)])
             tools = Toolchain(
                 flash=Path("flash"),
+                cap3_mode="local",
+                cap3_label="fake",
+                cap3_command=["cap3"],
                 fastp_mode="local",
                 fastp_label="fake",
                 fastp_command=["fastp"],
@@ -97,6 +100,9 @@ class PrimerTests(unittest.TestCase):
             )
             tools = Toolchain(
                 flash=Path("flash"),
+                cap3_mode="local",
+                cap3_label="fake",
+                cap3_command=["cap3"],
                 fastp_mode="local",
                 fastp_label="fake",
                 fastp_command=["fastp"],
@@ -147,6 +153,9 @@ class PrimerTests(unittest.TestCase):
             )
             tools = Toolchain(
                 flash=Path("flash"),
+                cap3_mode="local",
+                cap3_label="fake",
+                cap3_command=["cap3"],
                 fastp_mode="local",
                 fastp_label="fake",
                 fastp_command=["fastp"],

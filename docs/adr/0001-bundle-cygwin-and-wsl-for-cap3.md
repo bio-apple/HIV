@@ -1,8 +1,6 @@
 # 为 CAP3 同时附带 Cygwin 与 WSL
 
-状态：已废止。流程不再使用 CAP3，也不再附带 Cygwin。WSL 仍可用于运行 Linux 版 fastp。
-
-CAP3 没有可直接分发的官方 64 位原生 Windows 程序：官网 Windows 包依赖 32 位 Cygwin，64 位官方包是 Linux 程序。我们曾决定在安装包中同时附带 32 位 Cygwin 运行库与 WSL 路径，运行时优先使用 WSL 中的 64 位 Linux 版 CAP3，WSL 不可用时再回退到 Cygwin 版。这样做是为了在用户机器上尽量跑官方 64 位 CAP3，同时在无法启用 WSL 时仍能完成组装。
+CAP3 没有可直接分发的官方 64 位原生 Windows 程序：官网 Windows 包依赖 32 位 Cygwin，64 位官方包是 Linux 程序。我们决定在安装包中同时附带 32 位 Cygwin 运行库与 WSL 路径，运行时优先使用 WSL 中的 64 位 Linux 版 CAP3，WSL 不可用时再回退到 Cygwin 版。这样做是为了在用户机器上尽量跑官方 64 位 CAP3，同时在无法启用 WSL 时仍能完成组装。
 
 ## Considered Options
 

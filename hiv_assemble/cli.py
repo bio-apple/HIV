@@ -9,6 +9,8 @@ from hiv_assemble.options import AnalysisOptions
 from hiv_assemble.pipeline import run_batch
 from hiv_assemble.primer_config import ensure_primer_config, load_primer_config
 from hiv_assemble.versions import (
+    CAP3_IDENTITY,
+    CAP3_OVERLAP,
     DEFAULT_MAX_UNIQUE,
     FLASH_MAX_MISMATCH,
     FLASH_MIN_OVERLAP,
@@ -16,7 +18,7 @@ from hiv_assemble.versions import (
 
 
 def build_parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(description="HIV 扩增子质控、引物切除、双端合并与去冗余")
+    parser = argparse.ArgumentParser(description="HIV 扩增子质控、引物切除、双端合并、去冗余与 CAP3 组装")
     parser.add_argument("--input", help="输入文件夹")
     parser.add_argument("--output", help="输出目录")
     parser.add_argument("--max-unique", type=int, default=DEFAULT_MAX_UNIQUE, help="去冗余后序列上限")
@@ -27,6 +29,8 @@ def build_parser() -> argparse.ArgumentParser:
         default=FLASH_MAX_MISMATCH,
         help="FLASH 最大错配比例，默认 0",
     )
+    parser.add_argument("--cap3-overlap", type=int, default=CAP3_OVERLAP, help="CAP3 重叠长度下限，默认 40")
+    parser.add_argument("--cap3-identity", type=int, default=CAP3_IDENTITY, help="CAP3 重叠一致性，默认 80")
     parser.add_argument("--overwrite", action="store_true", help="覆盖已有样本结果目录")
     parser.add_argument("--header-validation", choices=("strict", "sampled", "basic"), default="strict")
     parser.add_argument("--header-sample-size", type=int, default=10000)
@@ -73,6 +77,8 @@ def main(argv: list[str] | None = None) -> int:
         max_unique=args.max_unique,
         flash_min_overlap=args.flash_min_overlap,
         flash_max_mismatch=args.flash_max_mismatch,
+        cap3_overlap=args.cap3_overlap,
+        cap3_identity=args.cap3_identity,
         header_validation=args.header_validation,
         header_sample_size=args.header_sample_size,
         forward_primer=forward_primer,

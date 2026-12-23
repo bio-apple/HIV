@@ -13,6 +13,7 @@ from pathlib import Path
 
 from hiv_assemble.errors import BatchError, CancelledError, SampleError
 from hiv_assemble.versions import (
+    CAP3_VERSION,
     CUTADAPT_VERSION,
     FASTP_VERSION,
     FLASH_VERSION,
@@ -21,6 +22,7 @@ from hiv_assemble.versions import (
 )
 
 UBUNTU_DISTROS = ("Ubuntu-24.04", "Ubuntu")
+WSL_CAP3 = "/opt/hiv-amplicon/cap3"
 WSL_FASTP = "/opt/hiv-amplicon/fastp"
 WSL_USER = "hivassemble"
 LONG_PATH = 180
@@ -29,14 +31,20 @@ LONG_PATH = 180
 @dataclass
 class Toolchain:
     flash: Path
+    cap3_mode: str
+    cap3_label: str
+    cap3_command: list[str]
     fastp_mode: str
     fastp_label: str
     fastp_command: list[str]
+    cygwin_bin: Path | None = None
     host_arch: str = ""
     flash_version: str = FLASH_VERSION
     fastp_version: str = FASTP_VERSION
+    cap3_version: str = CAP3_VERSION
     flash_arch: str = ""
     fastp_arch: str = ""
+    cap3_arch: str = ""
     cdhit_command: list[str] | None = None
     cdhit_label: str = ""
     cdhit_version: str = ""
@@ -141,9 +149,9 @@ def to_guest_path(text: str, style: str) -> str:
     rest = normalized[2:].replace("\\", "/")
     if not rest.startswith("/"):
         rest = "/" + rest
-    if style != "wsl":
+    if style not in {"wsl", "cygwin"}:
         raise BatchError(f"无法把路径交给 {style}：{text}")
-    root = "/mnt/"
+    root = "/mnt/" if style == "wsl" else "/cygdrive/"
     guest = root + normalized[0].lower() + rest
     if "\\" in guest:
         raise BatchError(f"路径转换后仍含有 Windows 分隔符：{guest}")
@@ -168,6 +176,19 @@ def find_flash() -> Path:
     raise BatchError("未找到 FLASH。请重新安装程序，或将 flash 放到 tools 目录。")
 
 
+def choose_cap3(platform: str, wsl_command: list[str] | None, cygwin: tuple[Path, Path] | None, local: Path | None):
+    if platform == "nt":
+        if wsl_command:
+            return "wsl", "WSL / Ubuntu 24.04", wsl_command, None
+        if cygwin is not None:
+            cap3, bin_dir = cygwin
+            return "cygwin", "Cygwin 32-bit", [str(cap3)], bin_dir
+        raise BatchError("未找到可用的 CAP3。请重新安装程序，并确认 WSL 或 Cygwin 运行库完整。")
+    if local is None:
+        raise BatchError("未找到 CAP3。开发环境请将 cap3 放到 tools 目录或 PATH 中。")
+    return "local", f"本机 CAP3 ({local})", [str(local)], None
+
+
 def choose_fastp(platform: str, wsl_command: list[str] | None, windows_exe: Path | None, local: Path | None):
     if platform == "nt":
         if wsl_command:
@@ -186,23 +207,35 @@ def detect_toolchain() -> Toolchain:
     cdhit = find_cdhit()
     cutadapt = find_cutadapt()
     system = "nt" if os.name == "nt" else "posix"
+    cap3_mode, cap3_label, cap3_command, cygwin_bin = choose_cap3(
+        system, _detect_wsl_tool(WSL_CAP3), _detect_cygwin_cap3(), _find_local_cap3()
+    )
     fastp_mode, fastp_label, fastp_command = choose_fastp(
         system, _detect_wsl_tool(WSL_FASTP), _find_windows_fastp(), _find_local_fastp()
     )
     flash_arch = binary_architecture(flash)
     fastp_arch = "" if fastp_mode == "wsl" else binary_architecture(Path(fastp_command[0]))
+    cap3_arch = "" if cap3_mode == "wsl" else binary_architecture(Path(cap3_command[0]))
     if fastp_mode != "wsl":
         ensure_local_tool(Path(fastp_command[0]), "fastp")
+    if cap3_mode != "wsl":
+        ensure_local_tool(Path(cap3_command[0]), "CAP3")
     return Toolchain(
         flash=flash,
+        cap3_mode=cap3_mode,
+        cap3_label=cap3_label,
+        cap3_command=cap3_command,
         fastp_mode=fastp_mode,
         fastp_label=fastp_label,
         fastp_command=fastp_command,
+        cygwin_bin=cygwin_bin,
         host_arch=host_arch,
         flash_version=remembered_version(probe_version([str(flash)]), FLASH_VERSION),
         fastp_version=remembered_version(probe_version(fastp_command), FASTP_VERSION),
+        cap3_version=remembered_version(probe_version(cap3_command), CAP3_VERSION),
         flash_arch=flash_arch,
         fastp_arch=fastp_arch or ("linux" if fastp_mode == "wsl" else ""),
+        cap3_arch=cap3_arch or ("linux" if cap3_mode == "wsl" else ""),
         cdhit_command=[str(cdhit)],
         cdhit_label=f"本机 cd-hit-est ({cdhit})",
         cdhit_version=remembered_version(probe_version([str(cdhit)]), "4.8.1"),
@@ -230,6 +263,17 @@ def _find_named(*names: str) -> Path | None:
         if path.exists():
             return path
     return None
+
+
+def _find_local_cap3() -> Path | None:
+    found = _find_named("cap3", "cap3.exe")
+    if found:
+        return found
+    for path in (Path("/tmp/hiv-tools/CAP3/cap3"), Path("/tmp/hiv-tools/cap3/cap3")):
+        if path.is_file():
+            return path
+    which = shutil.which("cap3")
+    return Path(which) if which else None
 
 
 def find_cdhit() -> Path:
@@ -301,6 +345,14 @@ def _detect_wsl_tool(remote_path: str) -> list[str] | None:
         )
         if probe.returncode == 0:
             return ["wsl", "-d", distro, "--", remote_path]
+    return None
+
+
+def _detect_cygwin_cap3() -> tuple[Path, Path] | None:
+    cap3 = tools_dir() / "cygwin" / "bin" / "cap3.exe"
+    dll = tools_dir() / "cygwin" / "bin" / "cygwin1.dll"
+    if cap3.exists() and dll.exists():
+        return cap3, cap3.parent
     return None
 
 
@@ -378,6 +430,8 @@ def copy_if_needed(source: Path, target: Path) -> None:
 def tool_path(mode: str, path: Path) -> str:
     if mode == "wsl":
         return _wsl_path(path)
+    if mode == "cygwin":
+        return _cygwin_path(path)
     return native_path(path)
 
 
@@ -397,4 +451,11 @@ def _wsl_path(path: Path) -> str:
     resolved = str(path.resolve())
     if os.name == "nt":
         return to_guest_path(resolved, "wsl")
+    return resolved
+
+
+def _cygwin_path(path: Path) -> str:
+    resolved = str(path.resolve())
+    if os.name == "nt":
+        return to_guest_path(resolved, "cygwin")
     return resolved

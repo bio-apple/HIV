@@ -7,6 +7,9 @@ build/
 *.spec
 tools/flash
 tools/flash.exe
+tools/cap3
+tools/cap3.exe
+tools/cygwin/
 tools/linux/
 tools/fastp
 tools/fastp.exe

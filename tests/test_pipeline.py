@@ -10,6 +10,7 @@ from hiv_assemble.options import AnalysisOptions
 from hiv_assemble.pipeline import run_batch
 from hiv_assemble.runtime import Toolchain
 
+FAKE_CAP3 = Path(__file__).resolve().parent / "fakes" / "fake_cap3.py"
 FAKE_FASTP = Path(__file__).resolve().parent / "fakes" / "fake_fastp.py"
 FLASH = Path("/Users/yfan/Desktop/bio-apple/HIV/tools/flash")
 if not FLASH.exists():
@@ -41,11 +42,15 @@ def write_pair(folder: Path, sample: str, overlap: bool = True) -> None:
 @unittest.skipUnless(FLASH.exists() and CDHIT.exists(), "local FLASH and cd-hit-est are required")
 class PipelineTests(unittest.TestCase):
     def setUp(self):
+        FAKE_CAP3.chmod(FAKE_CAP3.stat().st_mode | stat.S_IEXEC)
         FAKE_FASTP.chmod(FAKE_FASTP.stat().st_mode | stat.S_IEXEC)
 
     def toolchain(self) -> Toolchain:
         return Toolchain(
             flash=FLASH,
+            cap3_mode="local",
+            cap3_label="fake",
+            cap3_command=["python3", str(FAKE_CAP3)],
             fastp_mode="local",
             fastp_label="fake",
             fastp_command=["python3", str(FAKE_FASTP)],
@@ -68,7 +73,7 @@ class PipelineTests(unittest.TestCase):
             (inp / "lonely_R1.fastq").write_text("@x\nACGT\n+\nIIII\n", encoding="ascii")
 
             summary = run_batch(inp, out, toolchain=self.toolchain())
-            self.assertTrue((out / "B_ok" / "B_ok.fasta").exists())
+            self.assertTrue((out / "B_ok" / "B_ok.contigs.fasta").exists())
             self.assertTrue((out / "B_ok" / "cd-hit-est.fasta").exists())
             self.assertFalse((out / "B_ok" / "derep.fasta").exists())
             self.assertTrue((out / "B_ok" / "B_ok.clean_R1.fastq.gz").exists())
@@ -123,7 +128,7 @@ class PipelineTests(unittest.TestCase):
             (inp / "Sample1_R2.fastq").write_text("@Sample1/2\nACGT\n+\nIIII\n", encoding="ascii")
             summary = run_batch(inp, out, toolchain=self.toolchain())
             self.assertIn("Sample1", summary)
-            self.assertTrue((out / "Good" / "Good.fasta").exists())
+            self.assertTrue((out / "Good" / "Good.contigs.fasta").exists())
             log = (out / "batch.log").read_text(encoding="utf-8")
             self.assertIn(
                 "[ERROR] 样本 Sample1 的 R1 和 R2 文件行数不匹配，请检查文件完整性",
@@ -138,7 +143,7 @@ class PipelineTests(unittest.TestCase):
             write_pair(chinese, "CN1")
             out = root / "中文输出"
             summary = run_batch(chinese, out, toolchain=self.toolchain())
-            self.assertTrue((out / "CN1" / "CN1.fasta").exists())
+            self.assertTrue((out / "CN1" / "CN1.contigs.fasta").exists())
             self.assertIn("CN1", summary)
 
             long_root = root
@@ -149,7 +154,7 @@ class PipelineTests(unittest.TestCase):
             long_in.mkdir(parents=True)
             write_pair(long_in, "LONG1")
             summary = run_batch(long_in, long_out, toolchain=self.toolchain())
-            self.assertTrue((long_out / "LONG1" / "LONG1.fasta").exists())
+            self.assertTrue((long_out / "LONG1" / "LONG1.contigs.fasta").exists())
             self.assertIn("LONG1", summary)
 
     @unittest.skipUnless(CUTADAPT.exists(), "local cutadapt is required")
