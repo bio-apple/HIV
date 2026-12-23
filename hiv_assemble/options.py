@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+from pathlib import Path
 
 from hiv_assemble.errors import BatchError
 from hiv_assemble.primers import validate_primer_pairs, validate_primers
@@ -58,3 +59,30 @@ class AnalysisOptions:
 
     def trim_primers(self) -> bool:
         return bool(self.primer_pairs)
+
+
+def format_parameters(options: AnalysisOptions) -> str:
+    lines = [
+        f"FLASH 最小重叠: {options.flash_min_overlap}",
+        f"FLASH 最大错配比例: {options.flash_max_mismatch}",
+        f"CAP3 重叠长度: {options.cap3_overlap}",
+        f"CAP3 重叠一致性: {options.cap3_identity}",
+        f"cluster 最小计数: {options.min_cluster_count}",
+        f"组装前序列上限: {options.max_unique}",
+    ]
+    if options.primer_pairs:
+        lines.append("引物:")
+        for index, (forward, reverse) in enumerate(options.primer_pairs, start=1):
+            if len(options.primer_pairs) == 1:
+                lines.append(f"正向引物: {forward}")
+                lines.append(f"反向引物: {reverse}")
+            else:
+                lines.append(f"第{index}对正向引物: {forward}")
+                lines.append(f"第{index}对反向引物: {reverse}")
+    else:
+        lines.append("引物: 跳过去引物")
+    return "\n".join(lines) + "\n"
+
+
+def write_parameters(path: Path, options: AnalysisOptions) -> None:
+    path.write_text(format_parameters(options), encoding="utf-8")

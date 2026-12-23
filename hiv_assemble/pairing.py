@@ -41,7 +41,10 @@ def split_fastq_name(filename: str) -> tuple[str, str] | None:
 
 
 def scan_input_folder(folder: Path) -> ScanResult:
-    scan = scan_fastq_folder(folder)
+    return to_scan_result(scan_fastq_folder(folder))
+
+
+def to_scan_result(scan) -> ScanResult:
     result = ScanResult(
         unpaired_files=list(scan.unpaired_files) + list(scan.ambiguous_files) + list(scan.index_files),
         conflict_samples=dict(scan.conflict_samples),
@@ -50,8 +53,6 @@ def scan_input_folder(folder: Path) -> ScanResult:
     )
     for sample in scan.samples:
         if sample.status == "ERROR" or not sample.pairs:
-            if sample.sample not in result.conflict_samples and sample.errors:
-                result.conflict_samples.setdefault(sample.sample, sample.r1_files + sample.r2_files)
             continue
         first = sample.pairs[0]
         result.samples.append(SamplePair(sample.sample, first.r1, first.r2, list(sample.pairs)))

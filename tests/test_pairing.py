@@ -30,6 +30,7 @@ class PairingTests(unittest.TestCase):
             names = [sample.name for sample in result.samples]
             self.assertEqual(names, ["S1"])
             self.assertIn("S3", result.conflict_samples)
+            self.assertNotIn("S2", result.conflict_samples)
             unpaired = {path.name for path in result.unpaired_files}
             self.assertEqual(unpaired, {"S2_1.fastq", "orphan_R1.fastq"})
 

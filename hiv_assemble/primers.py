@@ -52,7 +52,8 @@ def validate_primers(forward: str, reverse: str) -> tuple[str, str]:
 def validate_primer_pairs(pairs: list[tuple[str, str]]) -> list[tuple[str, str]]:
     validated: list[tuple[str, str]] = []
     for index, (forward, reverse) in enumerate(pairs, start=1):
-        left, right = validate_primers(forward, reverse)
+        left = normalize_primer(forward, f"第 {index} 对正向引物")
+        right = normalize_primer(reverse, f"第 {index} 对反向引物")
         if not left and not right:
             continue
         if not left or not right:

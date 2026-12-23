@@ -42,16 +42,19 @@ CAP3 仅限非营利使用。出处见 `tools/README.md` 和程序“关于”�
 - `sample_manifest.csv`、`sample_manifest.json`：样本配对清单
 - `batch.log`：运行日志
 - `batch_summary.txt`：成功、失败、跳过，以及无法配对文件
-- `batch_summary.tsv`：批次质控汇总
+- `batch_summary.csv`：批次质控汇总，可用 Excel 打开
 
 每个样本目录中：
 
 - `{样本名}.contigs.fasta`：主交付物
-- `sample_summary.tsv`：该样本的质控汇总
+- `sample_summary.csv`：该样本的质控汇总，可用 Excel 打开
 - `versions.txt`：实际使用的工具版本
+- `parameters.txt`：本轮实际使用的分析参数
 - 其余为清洁读段、质控报告、合并结果、去冗余结果和日志
 
-质控汇总表头使用英文：`sample`、`raw_read_pairs`、`clean_reads`、`primer_kept_pairs`、`merged_reads`、`unique_sequences`、`filtered_sequences`、`contigs`、`status`、`note`。`raw_read_pairs` 是第一轮 fastp 过滤前的读段对数；`clean_reads` 是第二轮 fastp 之后的总读段条数。已完成的步骤写实际数字，包括 0；未做到的步骤留空。
+质控汇总表头使用英文：`sample`、`raw_read_pairs`、`clean_reads`、`primer_kept_pairs`、`merged_reads`、`unique_sequences`、`filtered_sequences`、`contigs`、`status`、`note`。`raw_read_pairs` 是第一轮 fastp 过滤前的读段对数；`clean_reads` 是第二轮 fastp 之后的总读段条数。已完成的步骤写实际数字，包括 0；未做到的步骤留空。文件中的计数是纯数字，并用逗号分列、带 BOM 的 UTF-8 写出，便于 Excel 直接打开。图形界面的批次质控汇总表把这七个计数列显示为带逗号的三位分隔。
+
+分析结束后可以修改参数，再对同一输出目录重新分析。若已有样本结果，界面会询问是否覆盖。
 
 ## 开发环境运行
 
@@ -68,7 +71,7 @@ python3 -m hiv_assemble --input /path/to/fastq --output /path/to/out
 python3 -m hiv_assemble --input /path/to/fastq --output /path/to/out --forward-primer ACGTACGTAC --reverse-primer TGCATGCATG
 ```
 
-引物写在程序目录的 `primers.ini` 中，可填写一对或多对。每一对都必须同时有正向引物和反向引物。引物可以包含 IUPAC 兼并碱基。
+引物写在程序目录的 `primers.ini` 中，可填写一对或多对。图形界面可以查看、修改、增加和删除引物对。每一对都必须同时有正向引物和反向引物。引物可以包含 IUPAC 兼并碱基。开始分析和关闭窗口时，界面会把合格的引物对写回 `primers.ini`。
 
 ```
 forward_primer = ACGTACGTAC
@@ -81,7 +84,7 @@ reverse_primer_2 = CCTTAATTGG
 
 ## Windows 使用方式
 
-图形界面可拖入一个输入文件夹，或一组 FASTQ 文件，也可点「选择文件」多选。命令行 `--input` 仍只接受文件夹。结束后可查看批次清单和质控汇总表。
+图形界面可拖入一个输入文件夹，或一组 FASTQ 文件，也可点「选择文件」多选。当前已选 FASTQ 时，再次选择或拖入 FASTQ 会追加到已选列表。点「清空输入」可重新选择。选中文件时，可在配对表选中样本后点「删除样本」，只从本次输入中去掉这些样本；磁盘上的 FASTQ 和已有结果目录不动。文件夹模式不能按样本删除。命令行 `--input` 仍只接受文件夹。结束后可查看批次清单和质控汇总表。
 
 便携版：按 `tools/README.md` 放入官方工具，运行 `packaging/windows/build.ps1` 和 `packaging/windows/make_portable.ps1`，解压 `dist/HIVAmpliconAssemble-portable.zip` 后直接运行 `HIVAmpliconAssemble.exe`。
 

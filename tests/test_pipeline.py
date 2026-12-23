@@ -85,6 +85,10 @@ class PipelineTests(unittest.TestCase):
                 inp, out, toolchain=self.toolchain(), options=AnalysisOptions(min_cluster_count=1)
             )
             self.assertTrue((out / "B_ok" / "B_ok.contigs.fasta").exists())
+            parameters = (out / "B_ok" / "parameters.txt").read_text(encoding="utf-8")
+            self.assertIn("cluster 最小计数: 1", parameters)
+            self.assertIn("引物: 跳过去引物", parameters)
+            self.assertTrue((out / "A_bad" / "parameters.txt").exists())
             self.assertTrue((out / "B_ok" / "cd-hit-est.fasta").exists())
             self.assertTrue((out / "B_ok" / "cap3_input.fasta").exists())
             contig_header = (out / "B_ok" / "B_ok.contigs.fasta").read_text(encoding="ascii").splitlines()[0]
@@ -146,15 +150,26 @@ class PipelineTests(unittest.TestCase):
             inp.mkdir()
             write_pair(inp, "S1")
             run_batch(inp, out, toolchain=self.toolchain(), options=AnalysisOptions(min_cluster_count=1))
+            marker = out / "S1" / "parameters.txt"
+            marker.write_text("上一轮参数\n", encoding="utf-8")
             summary = run_batch(
                 inp,
                 out,
                 overwrite=False,
                 toolchain=self.toolchain(),
-                options=AnalysisOptions(min_cluster_count=1),
+                options=AnalysisOptions(min_cluster_count=10),
             )
             self.assertIn("跳过:", summary)
             self.assertIn("S1", summary)
+            self.assertEqual(marker.read_text(encoding="utf-8"), "上一轮参数\n")
+            run_batch(
+                inp,
+                out,
+                overwrite=True,
+                toolchain=self.toolchain(),
+                options=AnalysisOptions(min_cluster_count=10),
+            )
+            self.assertIn("cluster 最小计数: 10", marker.read_text(encoding="utf-8"))
 
     def test_count_mismatch_logs_and_continues(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -265,7 +280,7 @@ class PipelineTests(unittest.TestCase):
             self.assertTrue((out / "P1" / "cutadapt.log").exists())
             self.assertTrue((out / "P1" / "P1.cutadapt.json").exists())
             self.assertIn("去引物后读段对 1", summary)
-            primer_row = _read_tsv(out / "P1" / "sample_summary.tsv")[0]
+            primer_row = _read_csv(out / "P1" / "sample_summary.csv")[0]
             self.assertEqual(primer_row["primer_kept_pairs"], "1")
             self.assertEqual(primer_row["status"], "success")
             log = (out / "P1" / "primer.log").read_text(encoding="utf-8")
@@ -302,7 +317,7 @@ class PipelineTests(unittest.TestCase):
             )
             self.assertIn("失败:", summary)
             self.assertIn("筛选后序列条数为 2，超过上限 1", summary)
-            rows = _read_tsv(out / "LIM" / "sample_summary.tsv")
+            rows = _read_csv(out / "LIM" / "sample_summary.csv")
             self.assertEqual(rows[0]["filtered_sequences"], "2")
             self.assertEqual(rows[0]["contigs"], "")
             self.assertEqual(rows[0]["status"], "failed")
@@ -322,9 +337,9 @@ class PipelineTests(unittest.TestCase):
             (inp / "Sample1_R2.fastq").write_text("@Sample1/2\nACGT\n+\nIIII\n", encoding="ascii")
 
             run_batch(inp, out, toolchain=self.toolchain(), options=AnalysisOptions(min_cluster_count=1))
-            batch_path = out / "batch_summary.tsv"
+            batch_path = out / "batch_summary.csv"
             self.assertTrue(batch_path.read_bytes().startswith(b"\xef\xbb\xbf"))
-            batch_rows = {row["sample"]: row for row in _read_tsv(batch_path)}
+            batch_rows = {row["sample"]: row for row in _read_csv(batch_path)}
             ok = batch_rows["B_ok"]
             self.assertEqual(ok["raw_read_pairs"], "2")
             self.assertEqual(ok["clean_reads"], "4")
@@ -335,7 +350,7 @@ class PipelineTests(unittest.TestCase):
             self.assertEqual(ok["contigs"], "1")
             self.assertEqual(ok["status"], "success")
             self.assertEqual(ok["note"], "")
-            self.assertEqual(_read_tsv(out / "B_ok" / "sample_summary.tsv")[0], ok)
+            self.assertEqual(_read_csv(out / "B_ok" / "sample_summary.csv")[0], ok)
 
             bad = batch_rows["A_bad"]
             self.assertEqual(bad["raw_read_pairs"], "2")
@@ -350,7 +365,7 @@ class PipelineTests(unittest.TestCase):
             self.assertEqual(failed["clean_reads"], "")
             self.assertEqual(failed["status"], "failed")
             self.assertIn("读段数量不一致", failed["note"])
-            self.assertTrue((out / "Sample1" / "sample_summary.tsv").exists())
+            self.assertTrue((out / "Sample1" / "sample_summary.csv").exists())
 
             run_batch(
                 inp,
@@ -359,11 +374,11 @@ class PipelineTests(unittest.TestCase):
                 toolchain=self.toolchain(),
                 options=AnalysisOptions(min_cluster_count=1),
             )
-            skipped = {row["sample"]: row for row in _read_tsv(out / "batch_summary.tsv")}
+            skipped = {row["sample"]: row for row in _read_csv(out / "batch_summary.csv")}
             self.assertEqual(skipped["B_ok"]["status"], "skipped")
             self.assertEqual(skipped["B_ok"]["raw_read_pairs"], "")
             self.assertEqual(skipped["B_ok"]["note"], "result directory already exists, not overwritten")
-            self.assertEqual(_read_tsv(out / "B_ok" / "sample_summary.tsv")[0]["status"], "success")
+            self.assertEqual(_read_csv(out / "B_ok" / "sample_summary.csv")[0]["status"], "success")
 
     def test_default_count_filter_writes_zero_filtered(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -373,7 +388,7 @@ class PipelineTests(unittest.TestCase):
             inp.mkdir()
             write_pair(inp, "LOW")
             run_batch(inp, out, toolchain=self.toolchain())
-            row = _read_tsv(out / "LOW" / "sample_summary.tsv")[0]
+            row = _read_csv(out / "LOW" / "sample_summary.csv")[0]
             self.assertEqual(row["unique_sequences"], "1")
             self.assertEqual(row["filtered_sequences"], "0")
             self.assertEqual(row["contigs"], "")
@@ -396,7 +411,7 @@ class PipelineTests(unittest.TestCase):
                 encoding="ascii",
             )
             run_batch(inp, out, toolchain=self.toolchain(), options=AnalysisOptions(min_cluster_count=1))
-            row = _read_tsv(out / "WARN" / "sample_summary.tsv")[0]
+            row = _read_csv(out / "WARN" / "sample_summary.csv")[0]
             self.assertEqual(row["status"], "success")
             self.assertIn("无法确认 R1/R2 方向", row["note"])
 
@@ -429,7 +444,7 @@ class PipelineTests(unittest.TestCase):
             tools = self.toolchain()
             tools.fastp_command = ["python3", str(fake)]
             run_batch(inp, out, toolchain=tools, options=AnalysisOptions(min_cluster_count=1))
-            row = _read_tsv(out / "ODD" / "sample_summary.tsv")[0]
+            row = _read_csv(out / "ODD" / "sample_summary.csv")[0]
             self.assertEqual(row["raw_read_pairs"], "")
             self.assertEqual(row["clean_reads"], "4")
             self.assertEqual(row["status"], "failed")
@@ -458,20 +473,20 @@ class PipelineTests(unittest.TestCase):
                 progress=progress,
                 cancel_event=cancel,
             )
-            rows = {row["sample"]: row for row in _read_tsv(out / "batch_summary.tsv")}
+            rows = {row["sample"]: row for row in _read_csv(out / "batch_summary.csv")}
             self.assertEqual(rows["A_ok"]["status"], "success")
             self.assertEqual(rows["B_stop"]["status"], "failed")
             self.assertEqual(rows["B_stop"]["note"], "用户取消")
             self.assertEqual(rows["B_stop"]["raw_read_pairs"], "")
-            self.assertTrue((out / "B_stop" / "sample_summary.tsv").exists())
+            self.assertTrue((out / "B_stop" / "sample_summary.csv").exists())
             self.assertEqual(rows["C_wait"]["status"], "not_run")
             self.assertEqual(rows["C_wait"]["note"], "not run")
             self.assertFalse((out / "C_wait").exists())
 
 
-def _read_tsv(path: Path) -> list[dict[str, str]]:
+def _read_csv(path: Path) -> list[dict[str, str]]:
     with path.open("r", encoding="utf-8-sig", newline="") as handle:
-        return list(csv.DictReader(handle, delimiter="\t"))
+        return list(csv.DictReader(handle))
 
 
 if __name__ == "__main__":

@@ -81,7 +81,7 @@ def write_batch_qc_summary(path: Path, rows: list[dict]) -> None:
 
 def write_qc_table(path: Path, rows: list[dict]) -> None:
     with path.open("w", encoding="utf-8-sig", newline="") as handle:
-        writer = csv.writer(handle, delimiter="\t", lineterminator="\n")
+        writer = csv.writer(handle, lineterminator="\n")
         writer.writerow([title for _key, title in QC_COLUMNS])
         for row in rows:
             writer.writerow([_cell(row, key) for key, _title in QC_COLUMNS])
@@ -89,7 +89,20 @@ def write_qc_table(path: Path, rows: list[dict]) -> None:
 
 def read_qc_table(path: Path) -> list[list[str]]:
     with path.open("r", encoding="utf-8-sig", newline="") as handle:
-        return [list(row) for row in csv.reader(handle, delimiter="\t")]
+        return [list(row) for row in csv.reader(handle)]
+
+
+def format_qc_display_row(headers: list[str], row: list[str]) -> list[str]:
+    count_headers = {title for key, title in QC_COLUMNS if key in COUNT_KEYS}
+    formatted = []
+    for header, value in zip(headers, row):
+        if header in count_headers and value.isdigit():
+            formatted.append(f"{int(value):,}")
+        else:
+            formatted.append(value)
+    if len(row) > len(headers):
+        formatted.extend(row[len(headers) :])
+    return formatted
 
 
 def _cell(row: dict, key: str) -> str:

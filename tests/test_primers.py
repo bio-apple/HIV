@@ -6,8 +6,8 @@ from pathlib import Path
 
 from hiv_assemble.errors import BatchError
 from hiv_assemble.cutadapt import run_cutadapt
-from hiv_assemble.options import AnalysisOptions
-from hiv_assemble.primers import reverse_complement_primer, validate_primers
+from hiv_assemble.options import AnalysisOptions, format_parameters
+from hiv_assemble.primers import reverse_complement_primer, validate_primer_pairs, validate_primers
 from hiv_assemble.runtime import Toolchain
 
 CUTADAPT = Path("/Users/yfan/Desktop/bio-apple/HIV/tools/cutadapt")
@@ -30,10 +30,18 @@ class PrimerTests(unittest.TestCase):
     def test_validate_requires_both_primers(self):
         with self.assertRaises(BatchError):
             validate_primers(FORWARD, "")
+        self.assertEqual(validate_primer_pairs([("", ""), (FORWARD, REVERSE)]), [(FORWARD, REVERSE)])
+        with self.assertRaises(BatchError) as caught:
+            validate_primer_pairs([(FORWARD, REVERSE), (FORWARD, "")])
+        self.assertIn("第 2 对", str(caught.exception))
         options = AnalysisOptions(forward_primer=" ggaa gcttcc ", reverse_primer=REVERSE)
         options.validate()
         self.assertEqual(options.forward_primer, FORWARD)
         self.assertTrue(options.trim_primers())
+        text = format_parameters(options)
+        self.assertIn(f"正向引物: {FORWARD}", text)
+        self.assertIn(f"反向引物: {REVERSE}", text)
+        self.assertIn("引物: 跳过去引物", format_parameters(AnalysisOptions()))
 
     def test_reverse_complement_supports_iupac(self):
         self.assertEqual(reverse_complement_primer("ACGTRY"), "RYACGT")

@@ -8,7 +8,7 @@
 
 准备至少 10 对可合并的相同双端读段，文件名使用 `样本名_R1` / `样本名_R2`。保持默认 cluster 最小计数 10。样本文件不放进本仓库。
 
-通过时，输出目录中应有该样本的 `{样本名}.contigs.fasta` 和 `batch_summary.tsv`。
+通过时，输出目录中应有该样本的 `{样本名}.contigs.fasta` 和 `batch_summary.csv`。
 
 ## 便携版
 

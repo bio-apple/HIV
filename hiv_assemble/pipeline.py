@@ -14,8 +14,8 @@ from hiv_assemble.fastq.manifest import write_sample_manifest
 from hiv_assemble.fastq.pairing import apply_manual_pair, scan_fastq_files, scan_fastq_folder
 from hiv_assemble.input_selection import MISSING_FILES, missing_files
 from hiv_assemble.logging_setup import configure_batch_logging
-from hiv_assemble.options import AnalysisOptions
-from hiv_assemble.pairing import SamplePair
+from hiv_assemble.options import AnalysisOptions, write_parameters
+from hiv_assemble.pairing import to_scan_result
 from hiv_assemble.paths import prepare_output_dir, require_existing_file, require_input_dir
 from hiv_assemble.reads import (
     concatenate_fastq,
@@ -26,13 +26,12 @@ from hiv_assemble.reads import (
 )
 from hiv_assemble.runtime import Toolchain, detect_toolchain
 from hiv_assemble.summary import empty_qc, write_batch_qc_summary, write_batch_summary, write_sample_summary
-from hiv_assemble.versions import DEFAULT_MAX_UNIQUE, MERGED_MIN_LENGTH
+from hiv_assemble.versions import MERGED_MIN_LENGTH
 
 
 def run_batch(
     input_dir: Path | None,
     output_dir: Path,
-    max_unique: int = DEFAULT_MAX_UNIQUE,
     overwrite: bool = False,
     confirm_overwrite=None,
     progress=None,
@@ -43,9 +42,7 @@ def run_batch(
     input_files: list[Path] | None = None,
 ) -> str:
     output_dir = prepare_output_dir(output_dir)
-    chosen = options or AnalysisOptions(max_unique=max_unique)
-    if options is None:
-        chosen.max_unique = max_unique
+    chosen = options or AnalysisOptions()
     chosen.validate()
 
     if input_files:
@@ -63,7 +60,7 @@ def run_batch(
             require_existing_file(r1, "R1 文件"),
             require_existing_file(r2, "R2 文件"),
         )
-    scan = _scan_from_folder(folder_scan)
+    scan = to_scan_result(folder_scan)
     unpaired = [path.name for path in scan.unpaired_files]
     conflicts = sorted(scan.conflict_samples)
     if not scan.samples:
@@ -109,6 +106,7 @@ def run_batch(
                 continue
             shutil.rmtree(sample_dir)
         sample_dir.mkdir(parents=True, exist_ok=True)
+        write_parameters(sample_dir / "parameters.txt", chosen)
         (sample_dir / "versions.txt").write_text(
             (
                 f"host {tools.host_arch or '未知'}\n"
@@ -140,7 +138,7 @@ def run_batch(
         except CancelledError:
             rows[index] = _qc_row(sample.name, "failed", "用户取消", qc, "用户取消")
             logger.error("样本 %s 用户取消", sample.name)
-            write_sample_summary(sample_dir / "sample_summary.tsv", rows[index])
+            write_sample_summary(sample_dir / "sample_summary.csv", rows[index])
             _mark_remaining_cancelled(rows, index + 1)
             break
         except SampleError as exc:
@@ -150,10 +148,10 @@ def run_batch(
             message = f"样本 {sample.name} 出现未预期错误: {exc}"
             rows[index] = _qc_row(sample.name, "failed", message, qc, message)
             logger.error("%s", message)
-        write_sample_summary(sample_dir / "sample_summary.tsv", rows[index])
+        write_sample_summary(sample_dir / "sample_summary.csv", rows[index])
 
     summary = write_batch_summary(output_dir / "batch_summary.txt", rows, unpaired, conflicts)
-    write_batch_qc_summary(output_dir / "batch_summary.tsv", rows)
+    write_batch_qc_summary(output_dir / "batch_summary.csv", rows)
     logger.info("批次结束")
     _report(progress, "", "完成", len(scan.samples), len(scan.samples), runtime)
     return summary
@@ -282,24 +280,6 @@ def _run_sample(sample, sample_dir, options, tools, progress, cancel_event, inde
     write_fasta(sample_dir / f"{sample.name}.contigs.fasta", records)
     qc["contigs"] = len(records)
     return f"过滤前读段 {before}，过滤后读段 {after}{primer_note}"
-
-
-def _scan_from_folder(folder_scan) -> object:
-    from hiv_assemble.pairing import ScanResult
-
-    result = ScanResult(
-        unpaired_files=list(folder_scan.unpaired_files) + list(folder_scan.ambiguous_files) + list(folder_scan.index_files),
-        conflict_samples=dict(folder_scan.conflict_samples),
-        pairing_errors=[error for sample in folder_scan.samples for error in sample.errors] + list(folder_scan.notes),
-        folder_scan=folder_scan,
-    )
-    for sample in folder_scan.samples:
-        if sample.status == "ERROR" or not sample.pairs:
-            continue
-        first = sample.pairs[0]
-        result.samples.append(SamplePair(sample.sample, first.r1, first.r2, list(sample.pairs)))
-    result.samples.sort(key=lambda sample: sample.name)
-    return result
 
 
 def _prepare_sample_reads(sample, sample_dir, options, cancel_event, qc, logger) -> tuple[Path, Path]:

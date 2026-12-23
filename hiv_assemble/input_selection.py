@@ -10,18 +10,66 @@ DROP_TARGET = "请拖到输入框。"
 INVALID_INPUT = "输入无效。请选择文件夹或 FASTQ 文件。"
 MISSING_FILES = "以下 FASTQ 文件不存在：{names}。请重新选择。"
 RESTORE_MISSING = "上次选中的 FASTQ 文件已不存在，请重新选择。"
+DELETE_FOLDER_MODE = "文件夹模式不能按样本删除。请改用选择文件，或清空后重新选择。"
+DELETE_NEED_SELECTION = "请先选择要删除的样本"
+DELETE_CONFIRM = "是否从本次输入中删除选中的样本？"
+
+
+def merge_selected_files(existing: list[Path], incoming: list[Path]) -> list[Path]:
+    return unique_paths(list(existing) + list(incoming))
+
+
+def path_key(path: Path) -> Path:
+    return path.resolve() if path.exists() else path
 
 
 def unique_paths(paths: list[Path]) -> list[Path]:
     seen: set[Path] = set()
     unique: list[Path] = []
     for path in paths:
-        key = path.resolve() if path.exists() else path
+        key = path_key(path)
         if key in seen:
             continue
         seen.add(key)
         unique.append(path)
     return unique
+
+
+def _sample_paths(sample) -> list[Path]:
+    paths = list(sample.r1_files) + list(sample.r2_files)
+    for pair in sample.pairs:
+        paths.extend((pair.r1, pair.r2))
+    return paths
+
+
+def remove_selected_samples(selected_files: list[Path], scan, sample_names: list[str]) -> list[Path]:
+    deleted = set(sample_names)
+    remaining_keys: set[Path] = set()
+    deleted_keys: set[Path] = set()
+    for sample in scan.samples:
+        keys = {path_key(path) for path in _sample_paths(sample)}
+        if sample.sample in deleted:
+            deleted_keys.update(keys)
+        else:
+            remaining_keys.update(keys)
+    drop = deleted_keys - remaining_keys
+    return [path for path in selected_files if path_key(path) not in drop]
+
+
+def keep_manual_pairs(
+    manual_pairs: list[tuple[str, Path, Path]],
+    remaining_files: list[Path],
+    deleted_samples: list[str],
+) -> list[tuple[str, Path, Path]]:
+    remaining = {path_key(path) for path in remaining_files}
+    deleted = set(deleted_samples)
+    kept: list[tuple[str, Path, Path]] = []
+    for sample, r1, r2 in manual_pairs:
+        if sample in deleted:
+            continue
+        if path_key(r1) in remaining and path_key(r2) in remaining:
+            kept.append((sample, r1, r2))
+    return kept
 
 
 def file_summary(count: int) -> str:
