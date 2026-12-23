@@ -9,10 +9,28 @@ from hiv_assemble.fastq.header_parser import parse_header
 ALLOWED_BASES = set("ACGTN")
 
 
+def _gzip_name(path: Path) -> bool | None:
+    lower = path.name.lower()
+    if lower.endswith(".fastq.gz") or lower.endswith(".fq.gz"):
+        return True
+    if lower.endswith(".fastq") or lower.endswith(".fq"):
+        return False
+    return None
+
+
 def open_text(path: Path):
-    with path.open("rb") as handle:
-        magic = handle.read(2)
-    if magic == b"\x1f\x8b":
+    try:
+        with path.open("rb") as handle:
+            magic = handle.read(2)
+    except OSError as exc:
+        raise SampleError(f"无法读取文件 {path.name}: {exc}") from exc
+    is_gzip = magic == b"\x1f\x8b"
+    expected = _gzip_name(path)
+    if expected is True and not is_gzip:
+        raise SampleError(f"扩展名与内容不符: {path.name} 不是 gzip 文件")
+    if expected is False and is_gzip:
+        raise SampleError(f"扩展名与内容不符: {path.name} 实际是 gzip 文件")
+    if is_gzip:
         return gzip.open(path, "rt", encoding="ascii", newline="")
     return path.open("rt", encoding="ascii", newline="")
 
@@ -42,21 +60,23 @@ def iter_fastq(path: Path):
                 plus = handle.readline()
                 quality = handle.readline()
                 if not sequence or not plus or not quality:
-                    raise SampleError(f"FASTQ 格式不完整: {path.name}")
+                    raise SampleError(f"FASTQ 不完整: {path.name}")
                 header = header.rstrip("\n\r")
                 sequence = sequence.rstrip("\n\r")
                 plus = plus.rstrip("\n\r")
                 quality = quality.rstrip("\n\r")
                 if not header.startswith("@"):
-                    raise SampleError(f"FASTQ 标题行无效: {path.name}")
+                    raise SampleError(f"FASTQ 不完整: {path.name} 标题行无效")
                 if not plus.startswith("+"):
-                    raise SampleError(f"FASTQ 分隔行无效: {path.name}")
+                    raise SampleError(f"FASTQ 不完整: {path.name} 分隔行无效")
                 if len(sequence) != len(quality):
-                    raise SampleError(f"FASTQ 序列与质量长度不一致: {path.name}")
+                    raise SampleError(f"FASTQ 不完整: {path.name} 序列与质量长度不一致")
                 yield header, sequence, quality
     except SampleError:
         raise
-    except (OSError, EOFError) as exc:
+    except (OSError, EOFError, gzip.BadGzipFile) as exc:
+        if _gzip_name(path) is True or path.name.lower().endswith(".gz"):
+            raise SampleError(f"gzip 文件损坏: {path.name}") from exc
         raise SampleError(f"无法读取文件 {path.name}: {exc}") from exc
     except UnicodeDecodeError as exc:
         raise SampleError(f"文件不是有效的 FASTQ 文本: {path.name}") from exc
@@ -87,8 +107,21 @@ def validate_pair(
         if rec1 is None and rec2 is None:
             break
         if rec1 is None or rec2 is None:
-            label = f"{who} 的 " if sample_name else ""
-            raise SampleError(f"{label}R1 和 R2 文件行数不匹配，请检查文件完整性")
+            count1 = count + (0 if rec1 is None else 1)
+            count2 = count + (0 if rec2 is None else 1)
+            if rec1 is None:
+                for _ in right:
+                    if cancel_event is not None and cancel_event.is_set():
+                        raise CancelledError("用户取消")
+                    count2 += 1
+            else:
+                for _ in left:
+                    if cancel_event is not None and cancel_event.is_set():
+                        raise CancelledError("用户取消")
+                    count1 += 1
+            raise SampleError(
+                f"{who} 的 R1 和 R2 读段数量不一致：{r1.name} 有 {count1} 条，{r2.name} 有 {count2} 条"
+            )
         count += 1
         if limit is not None and checked >= limit:
             continue

@@ -155,9 +155,35 @@ class PipelineTests(unittest.TestCase):
             self.assertTrue((out / "Good" / "Good.contigs.fasta").exists())
             log = (out / "batch.log").read_text(encoding="utf-8")
             self.assertIn(
-                "[ERROR] 样本 Sample1 的 R1 和 R2 文件行数不匹配，请检查文件完整性",
+                "[ERROR] 样本 Sample1 的 R1 和 R2 读段数量不一致",
                 log,
             )
+
+    def test_multi_lane_pairs_are_checked_before_concatenation(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            inp = root / "in"
+            out = root / "out"
+            inp.mkdir()
+            write_pair(inp, "Good")
+            (inp / "Lanes_L001_R1.fastq").write_text(
+                "@L1a/1\nACGT\n+\nIIII\n@L1b/1\nACGT\n+\nIIII\n",
+                encoding="ascii",
+            )
+            (inp / "Lanes_L001_R2.fastq").write_text("@L1a/2\nACGT\n+\nIIII\n", encoding="ascii")
+            (inp / "Lanes_L002_R1.fastq").write_text("@L2a/1\nACGT\n+\nIIII\n", encoding="ascii")
+            (inp / "Lanes_L002_R2.fastq").write_text(
+                "@L2a/2\nACGT\n+\nIIII\n@L2b/2\nACGT\n+\nIIII\n",
+                encoding="ascii",
+            )
+            summary = run_batch(
+                inp, out, toolchain=self.toolchain(), options=AnalysisOptions(min_cluster_count=1)
+            )
+            self.assertIn("Lanes", summary)
+            self.assertTrue((out / "Good" / "Good.contigs.fasta").exists())
+            log = (out / "batch.log").read_text(encoding="utf-8")
+            self.assertIn("Lanes_L001_R1.fastq 有 2 条", log)
+            self.assertIn("Lanes_L001_R2.fastq 有 1 条", log)
 
     def test_chinese_and_long_paths(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -303,7 +329,7 @@ class PipelineTests(unittest.TestCase):
             self.assertEqual(failed["原始读段对"], "")
             self.assertEqual(failed["清洁读段"], "")
             self.assertEqual(failed["状态"], "失败")
-            self.assertIn("行数不匹配", failed["说明"])
+            self.assertIn("读段数量不一致", failed["说明"])
             self.assertTrue((out / "Sample1" / "sample_summary.tsv").exists())
 
             run_batch(

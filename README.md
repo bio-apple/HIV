@@ -19,7 +19,7 @@ CAP3 仅限非营利使用。详细出处见 `tools/README.md` 和程序“关�
 分析主步骤是：质控（fastp）→ 引物切除（cutadapt）→ 双端合并（FLASH）→ 去冗余（cd-hit-est）→ count 筛选 → 组装（CAP3）。
 
 1. 扫描输入文件夹这一层，按 Illumina、MGI 和常见 R1/R2 文件名配对。同一文库的多条泳道和分块归入同一样本，不同基因区域保持分开。
-2. 核对 R1/R2 条数、读段标识和标题中的读段方向。
+2. 核对进入分析的 R1/R2：检查 FASTQ 是否完整、gzip 是否能完整解压、扩展名是否与内容一致，以及两侧读段数量是否一致。同时核对读段标识和标题中的读段方向。同一文库的多条泳道和分块先逐对核对，再核对拼接后的总数。质控后和去引物后的清洁双端读段也做同样检查。
 3. 质控：用 fastp 做两轮处理。第一轮做接头切除、质量过滤、重叠区碱基校正和去重复：`--cut_front --cut_front_window_size 4 --cut_front_mean_quality 20 --cut_tail --cut_tail_window_size 4 --cut_tail_mean_quality 20 --correction --n_base_limit 5 --qualified_quality_phred 20 --unqualified_percent_limit 10 --detect_adapter_for_pe --dedup`。第二轮再按单碱基窗口修剪两端：`--cut_front --cut_front_window_size 1 --cut_front_mean_quality 20 --cut_tail --cut_tail_window_size 1 --cut_tail_mean_quality 20`。
 4. 引物切除：再次核对清洁双端读段。引物写在程序目录的 `primers.ini` 中，可填写一对或多对；也可在图形界面填写一对，或在命令行用 `--forward-primer` 与 `--reverse-primer` 提供一对。每一对都必须同时有正向引物和反向引物。引物可以包含 IUPAC 兼并碱基，例如 `Y`、`R`、`K`；匹配时按兼并含义处理，`Y` 可匹配 `C` 或 `T`。若提供了引物，则对每一对分别用 cutadapt 切除：`-a ^正向引物...反向引物的反向互补 -A ^反向引物...正向引物的反向互补 -e 0.1 -m 75 --discard-untrimmed`。R1 的 5' 端匹配该对正向引物，R2 的 5' 端匹配该对反向引物；若读段 3' 端出现对侧引物的反向互补，也一并切除。一条读段对只要匹配其中一对引物即保留；若匹配多对，按配置文件中靠前的一对切除。对所有引物对都匹配不上，或切除后任一条短于 75 bp，则丢掉这一对。未提供引物时跳过这一步。
 5. 双端合并：用 FLASH 合并去引物后的双端读段；未去引物时合并清洁双端读段。只有合并成功的读段进入后续步骤。

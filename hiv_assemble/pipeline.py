@@ -153,16 +153,7 @@ def run_batch(
 
 def _run_sample(sample, sample_dir, options, tools, progress, cancel_event, index, total, runtime, logger, qc) -> str:
     _report(progress, sample.name, "核对读段", index, total, runtime)
-    r1, r2 = _sample_inputs(sample, sample_dir)
-    _count, warnings = validate_pair(
-        r1,
-        r2,
-        sample_name=sample.name,
-        mode=options.header_validation,
-        sample_size=options.header_sample_size,
-        cancel_event=cancel_event,
-    )
-    _record_warnings(qc, warnings, logger)
+    r1, r2 = _prepare_sample_reads(sample, sample_dir, options, cancel_event, qc, logger)
 
     _report(progress, sample.name, "质量控制", index, total, runtime)
     clean_r1, clean_r2, before, after = run_fastp(
@@ -303,15 +294,27 @@ def _scan_from_folder(folder_scan) -> object:
     return result
 
 
-def _sample_inputs(sample: SamplePair, sample_dir: Path) -> tuple[Path, Path]:
+def _prepare_sample_reads(sample, sample_dir, options, cancel_event, qc, logger) -> tuple[Path, Path]:
     pairs = sample.pairs or []
-    if len(pairs) <= 1:
-        return sample.r1, sample.r2
-    ordered = sorted(pairs, key=lambda pair: (pair.lane or "", pair.chunk or ""))
-    r1 = sample_dir / f"{sample.name}.lanes_R1.fastq.gz"
-    r2 = sample_dir / f"{sample.name}.lanes_R2.fastq.gz"
-    concatenate_fastq([pair.r1 for pair in ordered], r1)
-    concatenate_fastq([pair.r2 for pair in ordered], r2)
+    validate_kwargs = {
+        "sample_name": sample.name,
+        "mode": options.header_validation,
+        "sample_size": options.header_sample_size,
+        "cancel_event": cancel_event,
+    }
+    if len(pairs) > 1:
+        ordered = sorted(pairs, key=lambda pair: (pair.lane or "", pair.chunk or ""))
+        for pair in ordered:
+            _count, warnings = validate_pair(pair.r1, pair.r2, **validate_kwargs)
+            _record_warnings(qc, warnings, logger)
+        r1 = sample_dir / f"{sample.name}.lanes_R1.fastq.gz"
+        r2 = sample_dir / f"{sample.name}.lanes_R2.fastq.gz"
+        concatenate_fastq([pair.r1 for pair in ordered], r1)
+        concatenate_fastq([pair.r2 for pair in ordered], r2)
+    else:
+        r1, r2 = sample.r1, sample.r2
+    _count, warnings = validate_pair(r1, r2, **validate_kwargs)
+    _record_warnings(qc, warnings, logger)
     return r1, r2
 
 

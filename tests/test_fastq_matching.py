@@ -138,7 +138,7 @@ class HeaderValidationTests(unittest.TestCase):
             self.assertEqual(count, 2)
             self.assertEqual(warnings, [])
 
-            write_fastq(r1, [("@READ1", "ACGT")])
+            write_fastq(r1, [("@READ1", "ACGT")], gz=True)
             write_fastq(r2, [("@READ1", "TGCA")])
             _count, warnings = validate_pair(r1, r2, sample_name="HIV009")
             self.assertTrue(any("无法确认" in text for text in warnings))
@@ -148,23 +148,23 @@ class HeaderValidationTests(unittest.TestCase):
                 validate_pair(r1, r2, sample_name="HIV002")
             self.assertIn("读段标识不一致", str(caught.exception))
 
-            write_fastq(r1, [("@READ1/2", "ACGT")])
+            write_fastq(r1, [("@READ1/2", "ACGT")], gz=True)
             write_fastq(r2, [("@READ1/2", "TGCA")])
             with self.assertRaises(SampleError) as caught:
                 validate_pair(r1, r2, sample_name="HIV004")
             self.assertIn("标记为 Read 2", str(caught.exception))
 
-            write_fastq(r1, [("@READ1/1 2:N:0:A", "ACGT")])
+            write_fastq(r1, [("@READ1/1 2:N:0:A", "ACGT")], gz=True)
             write_fastq(r2, [("@READ1/2", "TGCA")])
             with self.assertRaises(SampleError) as caught:
                 validate_pair(r1, r2, sample_name="HIV005")
             self.assertIn("互相矛盾", str(caught.exception))
 
-            write_fastq(r1, [("@READ1/1", "ACGT"), ("@READ2/1", "ACGT")])
+            write_fastq(r1, [("@READ1/1", "ACGT"), ("@READ2/1", "ACGT")], gz=True)
             write_fastq(r2, [("@READ1/2", "TGCA")])
             with self.assertRaises(SampleError) as caught:
                 validate_pair(r1, r2, sample_name="Sample1")
-            self.assertIn("行数不匹配", str(caught.exception))
+            self.assertIn("读段数量不一致", str(caught.exception))
 
             (folder / "bad_R1.fastq").write_text("@READ1\nACGT\n+\n", encoding="ascii")
             write_fastq(r2, [("@READ1", "TGCA")])
@@ -174,7 +174,7 @@ class HeaderValidationTests(unittest.TestCase):
             (folder / "len_R1.fastq").write_text("@READ1\nACGT\n+\nIII\n", encoding="ascii")
             with self.assertRaises(SampleError) as caught:
                 validate_pair(folder / "len_R1.fastq", r2)
-            self.assertIn("长度不一致", str(caught.exception))
+            self.assertIn("FASTQ 不完整", str(caught.exception))
 
             bad_gz = folder / "trunc_R1.fastq.gz"
             bad_gz.write_bytes(b"\x1f\x8b\x08\x00truncated")
