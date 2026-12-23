@@ -237,6 +237,7 @@ def _run_sample(sample, sample_dir, options, tools, progress, cancel_event, inde
 
     merged_fasta = sample_dir / "merged.fasta"
     write_fasta(merged_fasta, [(f"merged{i}", seq) for i, seq in enumerate(sequences, start=1)])
+    _report(progress, sample.name, "去掉短于 500 bp 的合并 reads", index, total, runtime)
     kept = [(f"merged{i}", seq) for i, seq in enumerate(sequences, start=1) if len(seq) >= MERGED_MIN_LENGTH]
     if not kept:
         raise SampleError(f"去掉短于 {MERGED_MIN_LENGTH} bp 的序列后没有剩余合并 reads")

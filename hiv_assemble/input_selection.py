@@ -6,7 +6,7 @@ from hiv_assemble.fastq.filename_parser import looks_like_fastq
 
 FILE_SUMMARY = "已选 {count} 个 FASTQ 文件"
 DROP_REJECT = "请拖入一个输入文件夹，或一组 FASTQ 文件。"
-DROP_TARGET = "请拖到输入框。"
+DROP_TARGET = "请拖到数据导入页的拖放区域。"
 INVALID_INPUT = "输入无效。请选择文件夹或 FASTQ 文件。"
 MISSING_FILES = "以下 FASTQ 文件不存在：{names}。请重新选择。"
 RESTORE_MISSING = "上次选中的 FASTQ 文件已不存在，请重新选择。"

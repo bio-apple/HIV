@@ -17,7 +17,7 @@ CAP3 仅限非营利使用。出处见 `tools/README.md` 和程序“关于”�
 1. 扫描输入文件夹这一层，或只处理选中的 FASTQ 文件，按文件名配对 R1/R2。同一文库的多条泳道和分块归入同一样本。选中的文件可以来自不同文件夹；未选中的同目录文件不进入分析。
 2. 核对 FASTQ 完整性、gzip、扩展名、reads 数量、reads 标识和方向。多泳道或分块先逐对核对，再核对拼接后的总数。
 3. 用 fastp 做两轮质控。
-4. 若提供了引物，用 cutadapt 切除引物。匹配不上，或切除后任一条短于 75 bp 的 read pairs 会丢掉。未提供引物时跳过。
+4. 若提供了完整引物对，用 cutadapt 切除引物。匹配不上，或切除后任一条短于 75 bp 的 read pairs 会丢掉。未提供完整引物对时跳过。
 5. 用 FLASH 合并双端 reads。
 6. 去掉短于 500 bp 的合并 reads，再用 cd-hit-est 去冗余。完全相同、整段包含、以及反向互补的序列归入同一 cluster。
 7. 只保留 cluster 计数达到阈值的代表序列。
@@ -56,6 +56,16 @@ CAP3 仅限非营利使用。出处见 `tools/README.md` 和程序“关于”�
 
 分析结束后可以修改参数，再对同一输出目录重新分析。若已有样本结果，界面会询问是否覆盖。
 
+## 图形界面
+
+窗口左侧是导航：项目概览、数据导入、样本管理、运行分析、结果查看、分析日志、系统设置。启动后进入项目概览。顶部显示程序名、版本、状态和「关于」。状态为就绪、运行中、完成或失败。
+
+数据导入页可拖入或选择一个输入文件夹，或一组 FASTQ 文件。当前已选 FASTQ 时，再次选择或拖入 FASTQ 会追加。点「清空输入」只清除本次输入。选入成功后进入样本管理。样本管理显示配对表，状态为通过、警告或错误，并列出无法配对文件和无法确定方向的文件。可手动配对；选中文件时可删除样本，只从本次输入去掉这些样本，磁盘上的 FASTQ 和已有结果目录不动。文件夹模式不能按样本删除。
+
+运行分析页可开始、取消，并打开输出目录。运行中显示当前样本步骤、批次进度、批次耗时和本样本耗时。没有完整引物对时，去引物标为跳过。运行中可切换页面查看，不能改输入、样本和系统设置。分析结束、取消结束或整批失败后进入结果查看。结果查看显示批次清单和批次质控汇总。分析日志显示当前输出目录的 `batch.log`。若输出目录里已有上次结果，打开界面时会直接显示。
+
+系统设置可改 FLASH、CAP3、cluster 最小计数、组装前序列上限和引物，并可恢复默认。恢复默认会重载程序默认参数，并把引物读回 `primers.ini`。关闭窗口时，界面保存当前输入、输出目录和分析参数；下次打开会恢复这些内容。若上次选中的 FASTQ 已不存在，输入会清空并提示重新选择。运行中关闭窗口时，先取消当前批次，停下后再保存并退出。
+
 ## 开发环境运行
 
 需要 Python 3.10 或更高版本。分析只依赖标准库。界面拖放需要 `tkinterdnd2`，Windows 打包需要 `pyinstaller`：
@@ -68,8 +78,11 @@ python3 -m pip install -e ".[build]"
 ```bash
 python3 -m hiv_assemble --gui
 python3 -m hiv_assemble --input /path/to/fastq --output /path/to/out
+python3 -m hiv_assemble --input /path/to/fastq --output /path/to/out --overwrite
 python3 -m hiv_assemble --input /path/to/fastq --output /path/to/out --forward-primer ACGTACGTAC --reverse-primer TGCATGCATG
 ```
+
+命令行 `--input` 只接受文件夹。输出目录中已有同名样本结果时，加上 `--overwrite` 才会覆盖并重新分析。可用 `--manual-pair 样本名,R1路径,R2路径` 手动配对，该参数可重复。
 
 引物写在程序目录的 `primers.ini` 中，可填写一对或多对。图形界面可以查看、修改、增加和删除引物对。每一对都必须同时有正向引物和反向引物。引物可以包含 IUPAC 兼并碱基。开始分析和关闭窗口时，界面会把合格的引物对写回 `primers.ini`。
 
@@ -83,8 +96,6 @@ reverse_primer_2 = CCTTAATTGG
 本机需要能找到 `flash`、`fastp`、`cutadapt`、`cd-hit-est` 和 `cap3`，或把它们放到 `tools/`。启动时会核对版本；读不到或与锁定版本不符时，程序停止。
 
 ## Windows 使用方式
-
-图形界面可拖入一个输入文件夹，或一组 FASTQ 文件，也可点「选择文件」多选。当前已选 FASTQ 时，再次选择或拖入 FASTQ 会追加到已选列表。点「清空输入」可重新选择。选中文件时，可在配对表选中样本后点「删除样本」，只从本次输入中去掉这些样本；磁盘上的 FASTQ 和已有结果目录不动。文件夹模式不能按样本删除。命令行 `--input` 仍只接受文件夹。结束后可查看批次清单和质控汇总表。
 
 便携版：按 `tools/README.md` 放入官方工具，运行 `packaging/windows/build.ps1` 和 `packaging/windows/make_portable.ps1`，解压 `dist/HIVAmpliconAssemble-portable.zip` 后直接运行 `HIVAmpliconAssemble.exe`。
 
