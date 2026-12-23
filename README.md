@@ -2,6 +2,18 @@
 
 面向 64 位 Windows 10/11 的 HIV 扩增子分析程序。输入一个文件夹中的 Illumina 双端 FASTQ，按质控、引物切除、双端合并、去冗余、组装处理，输出每个样本的 contig FASTA。
 
+## 工具版本与许可
+
+本程序使用下列工具版本：
+
+- FLASH 1.2.11
+- fastp 1.3.3
+- cutadapt 5.2
+- cd-hit-est 4.8.1
+- CAP3 2015-02-11
+
+CAP3 仅限非营利使用。详细出处见 `tools/README.md` 和程序“关于”窗口。
+
 ## 分析流程
 
 分析主步骤是：质控（fastp）→ 引物切除（cutadapt）→ 双端合并（FLASH）→ 去冗余（cd-hit-est）→ 组装（CAP3）。
@@ -12,9 +24,44 @@
 4. 引物切除：再次核对清洁双端读段。引物写在程序目录的 `primers.ini` 中，可填写一对或多对；也可在图形界面填写一对，或在命令行用 `--forward-primer` 与 `--reverse-primer` 提供一对。每一对都必须同时有正向引物和反向引物。引物可以包含 IUPAC 兼并碱基，例如 `Y`、`R`、`K`；匹配时按兼并含义处理，`Y` 可匹配 `C` 或 `T`。若提供了引物，则对每一对分别用 cutadapt 切除：`-a ^正向引物...反向引物的反向互补 -A ^反向引物...正向引物的反向互补 -e 0.1 -m 75 --discard-untrimmed`。R1 的 5' 端匹配该对正向引物，R2 的 5' 端匹配该对反向引物；若读段 3' 端出现对侧引物的反向互补，也一并切除。一条读段对只要匹配其中一对引物即保留；若匹配多对，按配置文件中靠前的一对切除。对所有引物对都匹配不上，或切除后任一条短于 75 bp，则丢掉这一对。未提供引物时跳过这一步。
 5. 双端合并：用 FLASH 合并去引物后的双端读段；未去引物时合并清洁双端读段。只有合并成功的读段进入后续步骤。
 6. 去冗余：只保留合并读段，转为大写 FASTA，去掉短于 500 bp 的序列，再用 cd-hit-est 去冗余。全长完全相同的序列会合并；较短序列若整段碱基与较长序列中某一连续片段完全相同，也并入较长序列。反向互补序列，以及反向互补后整段落在较长序列中的较短序列，合并到同一个 cluster。
-7. 组装：把 cd-hit-est 输出的 FASTA 交给 CAP3 做 de novo 组装，参数为 `-o 40 -p 100`。主交付物为 `{样本名}.contigs.fasta`。每个样本目录还会保留清洁读段、`flash.extendedFrags.fastq`、`cd-hit-est.fasta`、`{样本名}.fastp.html`、`{样本名}.fastp.json`、`{样本名}.fastp2.html`、`{样本名}.fastp2.json` 和各步骤日志。去引物后还会保留 `{样本名}.primer_R1.fastq.gz`、`{样本名}.primer_R2.fastq.gz`、`{样本名}.cutadapt.json`、`cutadapt.log` 和 `primer.log`。
+7. 组装：把 cd-hit-est 输出的 FASTA 交给 CAP3 做 de novo 组装。主交付物为 `{样本名}.contigs.fasta`。
 
-FLASH 默认最小重叠为 10，最大错配比例为 0。CAP3 默认重叠长度下限为 40，重叠一致性为 100。去冗余后序列上限默认为 20000。这些值可在命令行和图形界面的高级设置中修改。超过上限的样本会在去冗余后停止，不会截断或抽样。
+## 默认参数与可调参数
+
+默认参数如下：
+
+- FLASH：`-m 10 -x 0`
+- CAP3：`-o 40 -p 100`
+- 合并后最短长度：500 bp
+- 去冗余后序列上限 `max_unique`：20000
+
+这些值可在命令行和图形界面的高级设置中修改。超过上限的样本会在去冗余后停止，不会截断或抽样。
+
+## 输出文件说明
+
+输出目录中的批次文件：
+
+- `sample_manifest.csv`、`sample_manifest.json`：输入文件夹的样本配对清单。
+- `batch.log`：批次运行日志。
+- `batch_summary.txt`：成功、失败、跳过样本，以及无法配对文件和配对冲突的汇总。
+- `{样本名}/`：该样本的结果目录。
+
+每个样本目录中的关键文件：
+
+- `versions.txt`：本样本实际使用的工具版本和运行方式。
+- `{样本名}.lanes_R1.fastq.gz`、`{样本名}.lanes_R2.fastq.gz`：同一文库多条泳道或分块合并后的输入读段。单对输入时不生成这两份文件。
+- `{样本名}.clean_R1.fastq.gz`、`{样本名}.clean_R2.fastq.gz`：两轮 fastp 之后的清洁双端读段。
+- `{样本名}.fastp.html`、`{样本名}.fastp.json`：第一轮 fastp 质量报告。
+- `{样本名}.fastp2.html`、`{样本名}.fastp2.json`：第二轮 fastp 质量报告。
+- `{样本名}.primer_R1.fastq.gz`、`{样本名}.primer_R2.fastq.gz`、`{样本名}.cutadapt.json`、`primer.log`：去引物后的读段、计数报告和引物记录。未提供引物时不生成这些文件。
+- `flash.extendedFrags.fastq`：FLASH 合并成功的读段。
+- `merged.fasta`：合并读段去掉质量值后的 FASTA。
+- `merged.long.fasta`：去掉短于 500 bp 的序列后，交给 cd-hit-est 的 FASTA。
+- `cd-hit-est.fasta`：去冗余后的代表序列，也是 CAP3 的输入。
+- `cd-hit-est.fasta.clstr`：cd-hit-est 聚类结果。
+- `{样本名}.contigs.fasta`：CAP3 组装后的 contig FASTA，是该样本的主交付物。
+
+工具生成的其余 `flash.*` 和 `cd-hit-est.fasta.cap.*` 会保留在样本目录。各步骤日志保存为 `.log`，标准错误另存为同名 `.stderr.log`。
 
 ## 开发环境运行
 
