@@ -11,7 +11,8 @@ from hiv_assemble.errors import BatchError, CancelledError, SampleError
 from hiv_assemble.fastp import run_fastp
 from hiv_assemble.flash import run_flash
 from hiv_assemble.fastq.manifest import write_sample_manifest
-from hiv_assemble.fastq.pairing import apply_manual_pair, scan_fastq_folder
+from hiv_assemble.fastq.pairing import apply_manual_pair, scan_fastq_files, scan_fastq_folder
+from hiv_assemble.input_selection import MISSING_FILES, missing_files
 from hiv_assemble.logging_setup import configure_batch_logging
 from hiv_assemble.options import AnalysisOptions
 from hiv_assemble.pairing import SamplePair
@@ -29,7 +30,7 @@ from hiv_assemble.versions import DEFAULT_MAX_UNIQUE, MERGED_MIN_LENGTH
 
 
 def run_batch(
-    input_dir: Path,
+    input_dir: Path | None,
     output_dir: Path,
     max_unique: int = DEFAULT_MAX_UNIQUE,
     overwrite: bool = False,
@@ -39,15 +40,22 @@ def run_batch(
     toolchain: Toolchain | None = None,
     options: AnalysisOptions | None = None,
     manual_pairs: list[tuple[str, Path, Path]] | None = None,
+    input_files: list[Path] | None = None,
 ) -> str:
-    input_dir = require_input_dir(input_dir)
     output_dir = prepare_output_dir(output_dir)
     chosen = options or AnalysisOptions(max_unique=max_unique)
     if options is None:
         chosen.max_unique = max_unique
     chosen.validate()
 
-    folder_scan = scan_fastq_folder(input_dir)
+    if input_files:
+        absent = missing_files(list(input_files))
+        if absent:
+            raise BatchError(MISSING_FILES.format(names="、".join(path.name for path in absent)))
+        folder_scan = scan_fastq_files(list(input_files))
+    else:
+        input_dir = require_input_dir(input_dir)
+        folder_scan = scan_fastq_folder(input_dir)
     for sample_name, r1, r2 in manual_pairs or []:
         apply_manual_pair(
             folder_scan,

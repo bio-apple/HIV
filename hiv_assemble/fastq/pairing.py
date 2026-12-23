@@ -8,9 +8,21 @@ from hiv_assemble.fastq.models import FastqInfo, FastqPair, FolderScan, SampleFa
 
 
 def scan_fastq_folder(folder: Path) -> FolderScan:
+    return scan_fastq_files([path for path in folder.iterdir() if path.is_file()])
+
+
+def scan_fastq_files(paths: list[Path]) -> FolderScan:
     result = FolderScan()
     parsed: list[FastqInfo] = []
-    for path in sorted(folder.iterdir(), key=lambda item: item.name):
+    seen: set[Path] = set()
+    unique_paths: list[Path] = []
+    for path in paths:
+        resolved = path.resolve() if path.exists() else path
+        if resolved in seen:
+            continue
+        seen.add(resolved)
+        unique_paths.append(path)
+    for path in sorted(unique_paths, key=lambda item: (item.name, str(item))):
         if not path.is_file():
             continue
         if looks_unsupported(path.name):

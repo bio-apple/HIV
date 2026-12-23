@@ -108,6 +108,26 @@ class PipelineTests(unittest.TestCase):
             self.assertIn("fastp 1.3.3", log)
             self.assertIn("[INFO] 批次结束", log)
 
+    def test_selected_files_ignore_unselected_sample(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            inp = root / "in"
+            out = root / "out"
+            inp.mkdir()
+            write_pair(inp, "Keep")
+            write_pair(inp, "Skip")
+            summary = run_batch(
+                None,
+                out,
+                toolchain=self.toolchain(),
+                options=AnalysisOptions(min_cluster_count=1),
+                input_files=[inp / "Keep_R1.fastq", inp / "Keep_R2.fastq"],
+            )
+            self.assertIn("Keep", summary)
+            self.assertNotIn("Skip", summary)
+            self.assertTrue((out / "Keep").is_dir())
+            self.assertFalse((out / "Skip").exists())
+
     def test_empty_folder(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)

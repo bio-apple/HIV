@@ -15,7 +15,20 @@ except ImportError:  # pragma: no cover - optional GUI extra
 
 from hiv_assemble import APP_NAME, __version__
 from hiv_assemble.errors import BatchError, SampleError
-from hiv_assemble.fastq.pairing import apply_manual_pair, scan_fastq_folder
+from hiv_assemble.fastq.filename_parser import FASTQ_EXTENSIONS
+from hiv_assemble.fastq.pairing import apply_manual_pair, scan_fastq_files, scan_fastq_folder
+from hiv_assemble.input_selection import (
+    DROP_REJECT,
+    DROP_TARGET,
+    INVALID_INPUT,
+    MISSING_FILES,
+    RESTORE_MISSING,
+    classify_drop,
+    classify_typed_input,
+    file_summary,
+    missing_files,
+    unique_paths,
+)
 from hiv_assemble.options import AnalysisOptions
 from hiv_assemble.paths import prepare_output_dir, require_input_dir
 from hiv_assemble.pipeline import run_batch
@@ -69,6 +82,32 @@ Windows fastp.exe：WSL 不可用时的 fastp 回退程序。
 
 _BaseTk = TkinterDnD.Tk if TkinterDnD is not None else tk.Tk
 
+SPACE_XS = 4
+SPACE_SM = 8
+SPACE_MD = 12
+SPACE_LG = 16
+SPACE_XL = 24
+
+COLOR_BG = "#F4F6F8"
+COLOR_SURFACE = "#FFFFFF"
+COLOR_TEXT = "#1B242C"
+COLOR_MUTED = "#3E4C59"
+COLOR_LINE = "#C5CED6"
+COLOR_ACCENT = "#1F4E79"
+COLOR_ACCENT_ACTIVE = "#163A5A"
+COLOR_DANGER = "#9B2C2C"
+COLOR_DANGER_ACTIVE = "#7A2222"
+COLOR_OK = "#1B5E20"
+COLOR_WARN = "#8A5A00"
+COLOR_ERROR_BG = "#F8E8E8"
+COLOR_FOCUS = "#0B2540"
+
+PAIR_EMPTY_IDLE = "选择输入文件夹或 FASTQ 文件后，这里显示样本配对。"
+PAIR_EMPTY_NONE = "没有识别到可配对的 FASTQ 样本。"
+SUMMARY_EMPTY = "批次尚未运行。完成后这里显示成功、失败和跳过的样本。"
+QC_EMPTY_IDLE = "批次尚未运行。完成后这里显示质控汇总。"
+QC_EMPTY_MISSING = "没有找到批次质控汇总文件。可打开输出目录核对 batch_summary.tsv。"
+
 
 def split_drop_paths(data: str) -> list[str]:
     text = data.strip()
@@ -106,10 +145,13 @@ class App(_BaseTk):
     def __init__(self) -> None:
         super().__init__()
         self.title(APP_NAME)
-        self.geometry("1180x980")
+        self.geometry("1120x820")
+        self.minsize(960, 680)
+        self.configure(bg=COLOR_BG)
         self.cancel_event = threading.Event()
         self.worker: threading.Thread | None = None
         settings = load_settings()
+        self._settings = settings
         self.primer_pairs: list[tuple[str, str]] = []
         forward_primer = settings.get("forward_primer", "")
         reverse_primer = settings.get("reverse_primer", "")
@@ -138,114 +180,280 @@ class App(_BaseTk):
         self.runtime_var = tk.StringVar(value="运行环境：尚未检测")
         self.status_var = tk.StringVar(value="就绪")
         self.pair_summary_var = tk.StringVar(value="配对摘要：尚未扫描")
+        self.pair_empty_var = tk.StringVar(value=PAIR_EMPTY_IDLE)
+        self.qc_empty_var = tk.StringVar(value=QC_EMPTY_IDLE)
         self.folder_scan = None
         self.manual_pairs: list[tuple[str, Path, Path]] = []
+        self.input_mode = "folder"
+        self.selected_files: list[Path] = []
+        self._syncing_input = False
+        self._restore_note = ""
         self._batch_running = False
         self._status_base = "就绪"
+        self._status_kind = "idle"
         self._batch_started_at: float | None = None
         self._sample_started_at: float | None = None
         self._current_sample = ""
         self._timer_job: str | None = None
         self._output_dir = ""
+        self._summary_is_placeholder = True
+        self._primer_locked = len(self.primer_pairs) > 1
+        self._run_widgets: list[tk.Widget] = []
 
+        self._ui_family = self._choose_ui_family()
+        self._apply_style()
         self._build()
         self._refresh_runtime()
         self._enable_drag_drop()
+        self.after(0, self.input_entry.focus_set)
+
+    def _choose_ui_family(self) -> str:
+        available = set(self.tk.call("font", "families"))
+        candidates = (
+            ("Microsoft YaHei UI", "Microsoft YaHei", "Segoe UI")
+            if os.name == "nt"
+            else ("PingFang SC", "Hiragino Sans GB", "Songti SC")
+        )
+        for family in candidates:
+            if family in available:
+                return family
+        return "TkDefaultFont"
+
+    def _font(self, size: int = 12, weight: str = "normal") -> tuple:
+        if weight == "normal":
+            return (self._ui_family, size)
+        return (self._ui_family, size, weight)
+
+    def _apply_style(self) -> None:
+        style = ttk.Style(self)
+        available = set(style.theme_names())
+        if os.name == "nt" and "vista" in available:
+            style.theme_use("vista")
+        elif "aqua" in available:
+            style.theme_use("aqua")
+        elif "clam" in available:
+            style.theme_use("clam")
+        self.option_add("*Font", self._font(12))
+        self.option_add("*TCombobox*Listbox.Font", self._font(12))
+        style.configure(".", font=self._font(12), foreground=COLOR_TEXT)
+        style.configure("TFrame", background=COLOR_BG)
+        style.configure("Surface.TFrame", background=COLOR_SURFACE)
+        style.configure("TLabel", background=COLOR_BG, foreground=COLOR_TEXT, font=self._font(12))
+        style.configure("Muted.TLabel", background=COLOR_BG, foreground=COLOR_MUTED, font=self._font(11))
+        style.configure("Hint.TLabel", background=COLOR_SURFACE, foreground=COLOR_MUTED, font=self._font(11))
+        style.configure("Surface.TLabel", background=COLOR_SURFACE, foreground=COLOR_TEXT, font=self._font(12))
+        style.configure("Title.TLabel", background=COLOR_BG, foreground=COLOR_TEXT, font=self._font(16, "bold"))
+        style.configure("Section.TLabel", background=COLOR_SURFACE, foreground=COLOR_TEXT, font=self._font(13, "bold"))
+        style.configure("Status.TLabel", background=COLOR_SURFACE, foreground=COLOR_TEXT, font=self._font(12, "bold"))
+        style.configure("Error.TLabel", background=COLOR_SURFACE, foreground=COLOR_DANGER, font=self._font(12, "bold"))
+        style.configure("Ok.TLabel", background=COLOR_SURFACE, foreground=COLOR_OK, font=self._font(12, "bold"))
+        style.configure("TLabelframe", background=COLOR_SURFACE, foreground=COLOR_TEXT, bordercolor=COLOR_LINE)
+        style.configure("TLabelframe.Label", background=COLOR_SURFACE, foreground=COLOR_TEXT, font=self._font(12, "bold"))
+        style.configure("TButton", font=self._font(12), padding=(SPACE_MD, SPACE_SM))
+        style.configure("Primary.TButton", font=self._font(12, "bold"), padding=(SPACE_LG, SPACE_SM))
+        style.configure("TEntry", font=self._font(12), padding=SPACE_XS)
+        style.configure("TCombobox", font=self._font(12), padding=SPACE_XS)
+        style.configure("Treeview", font=self._font(11), rowheight=26, background=COLOR_SURFACE, fieldbackground=COLOR_SURFACE)
+        style.configure("Treeview.Heading", font=self._font(11, "bold"))
+        style.configure("Horizontal.TProgressbar", troughcolor=COLOR_LINE, background=COLOR_ACCENT)
+        style.map("Treeview", background=[("selected", COLOR_ACCENT)], foreground=[("selected", "#FFFFFF")])
 
     def _build(self) -> None:
-        pad = {"padx": 10, "pady": 4}
-        frm = ttk.Frame(self)
-        frm.pack(fill="both", expand=True)
+        shell = ttk.Frame(self)
+        shell.pack(fill="both", expand=True)
+        body = ttk.Frame(shell)
+        body.pack(fill="both", expand=True)
+        self.canvas = tk.Canvas(body, highlightthickness=0, bg=COLOR_BG, bd=0)
+        page_scroll = ttk.Scrollbar(body, orient="vertical", command=self.canvas.yview)
+        self.canvas.configure(yscrollcommand=page_scroll.set)
+        page_scroll.pack(side="right", fill="y")
+        self.canvas.pack(side="left", fill="both", expand=True)
 
-        self.input_label = ttk.Label(frm, text="输入文件夹")
-        self.input_label.grid(row=0, column=0, sticky="w", **pad)
-        self.input_entry = ttk.Entry(frm, textvariable=self.input_var, width=70)
-        self.input_entry.grid(row=0, column=1, sticky="ew", **pad)
-        ttk.Button(frm, text="浏览", command=self._choose_input).grid(row=0, column=2, **pad)
+        frm = ttk.Frame(self.canvas, padding=(SPACE_LG, SPACE_MD, SPACE_LG, SPACE_LG))
+        self._page = frm
+        self._page_window = self.canvas.create_window((0, 0), window=frm, anchor="nw")
+        frm.bind("<Configure>", self._on_page_configure)
+        self.canvas.bind("<Configure>", self._on_canvas_configure)
+        self.canvas.bind("<Enter>", lambda _event: self.canvas.bind_all("<MouseWheel>", self._on_mousewheel))
+        self.canvas.bind("<Leave>", lambda _event: self.canvas.unbind_all("<MouseWheel>"))
 
-        ttk.Label(frm, text="输出目录").grid(row=1, column=0, sticky="w", **pad)
-        ttk.Entry(frm, textvariable=self.output_var, width=70).grid(row=1, column=1, sticky="ew", **pad)
-        ttk.Button(frm, text="浏览", command=self._choose_output).grid(row=1, column=2, **pad)
+        header = ttk.Frame(frm)
+        header.grid(row=0, column=0, sticky="ew", pady=(0, SPACE_MD))
+        ttk.Label(header, text=APP_NAME, style="Title.TLabel").pack(side="left")
+        ttk.Label(header, text=f"版本 {__version__}", style="Muted.TLabel").pack(side="left", padx=(SPACE_MD, 0), pady=(6, 0))
+        ttk.Button(header, text="关于", command=self._about).pack(side="right")
 
-        advanced = ttk.LabelFrame(frm, text="高级设置")
-        advanced.grid(row=2, column=0, columnspan=3, sticky="ew", padx=10, pady=6)
+        paths = ttk.LabelFrame(frm, text="输入与输出", padding=SPACE_MD)
+        paths.grid(row=1, column=0, sticky="ew", pady=(0, SPACE_MD))
+        ttk.Label(paths, text="输入", style="Surface.TLabel").grid(row=0, column=0, sticky="w", padx=(0, SPACE_SM), pady=SPACE_XS)
+        self.input_entry = ttk.Entry(paths, textvariable=self.input_var)
+        self.input_entry.grid(row=0, column=1, sticky="ew", pady=SPACE_XS)
+        self.input_browse_btn = ttk.Button(paths, text="浏览", command=self._choose_input)
+        self.input_browse_btn.grid(row=0, column=2, padx=(SPACE_SM, 0), pady=SPACE_XS)
+        self.input_files_btn = ttk.Button(paths, text="选择文件", command=self._choose_input_files)
+        self.input_files_btn.grid(row=0, column=3, padx=(SPACE_SM, 0), pady=SPACE_XS)
+        self.input_label = ttk.Label(
+            paths,
+            text="可拖入一个输入文件夹，或一组 FASTQ 文件。",
+            style="Hint.TLabel",
+        )
+        self.input_label.grid(row=1, column=1, columnspan=3, sticky="w", pady=(0, SPACE_SM))
+        self.input_entry.bind("<FocusOut>", self._on_input_edited)
+        self.input_entry.bind("<Return>", self._on_input_edited)
+        ttk.Label(paths, text="输出目录", style="Surface.TLabel").grid(row=2, column=0, sticky="w", padx=(0, SPACE_SM), pady=SPACE_XS)
+        self.output_entry = ttk.Entry(paths, textvariable=self.output_var)
+        self.output_entry.grid(row=2, column=1, sticky="ew", pady=SPACE_XS)
+        self.output_browse_btn = ttk.Button(paths, text="浏览", command=self._choose_output)
+        self.output_browse_btn.grid(row=2, column=2, padx=(SPACE_SM, 0), pady=SPACE_XS)
+        paths.columnconfigure(1, weight=1)
 
-        flash = ttk.LabelFrame(advanced, text="FLASH")
-        flash.grid(row=0, column=0, sticky="ew", padx=8, pady=4)
-        ttk.Label(flash, text="最小重叠 -m").grid(row=0, column=0, sticky="w", padx=8, pady=4)
-        ttk.Entry(flash, textvariable=self.flash_min_var, width=10).grid(row=0, column=1, sticky="w", padx=8)
-        ttk.Label(flash, text="最大错配比例 -x").grid(row=0, column=2, sticky="w", padx=8)
-        ttk.Entry(flash, textvariable=self.flash_mismatch_var, width=10).grid(row=0, column=3, sticky="w", padx=8)
+        pairing = ttk.LabelFrame(frm, text="样本配对", padding=SPACE_MD)
+        pairing.grid(row=2, column=0, sticky="ew", pady=(0, SPACE_MD))
+        self.pair_summary_label = ttk.Label(
+            pairing,
+            textvariable=self.pair_summary_var,
+            style="Surface.TLabel",
+            wraplength=980,
+        )
+        self.pair_summary_label.grid(row=0, column=0, columnspan=2, sticky="ew", pady=(0, SPACE_SM))
+        columns = ("sample", "lanes", "r1", "r2", "status")
+        pair_wrap = ttk.Frame(pairing, style="Surface.TFrame")
+        pair_wrap.grid(row=1, column=0, columnspan=2, sticky="ew")
+        self.pair_table = ttk.Treeview(pair_wrap, columns=columns, show="headings", height=4)
+        self.pair_table.heading("sample", text="样本", anchor="w")
+        self.pair_table.heading("lanes", text="泳道数", anchor="center")
+        self.pair_table.heading("r1", text="R1 文件", anchor="center")
+        self.pair_table.heading("r2", text="R2 文件", anchor="center")
+        self.pair_table.heading("status", text="状态", anchor="center")
+        self.pair_table.column("sample", width=280, stretch=True, anchor="w")
+        self.pair_table.column("lanes", width=90, stretch=False, anchor="center")
+        self.pair_table.column("r1", width=100, stretch=False, anchor="center")
+        self.pair_table.column("r2", width=100, stretch=False, anchor="center")
+        self.pair_table.column("status", width=90, stretch=False, anchor="center")
+        self.pair_table.tag_configure("ERROR", foreground=COLOR_DANGER)
+        self.pair_table.tag_configure("WARNING", foreground=COLOR_WARN)
+        self.pair_table.tag_configure("PASS", foreground=COLOR_OK)
+        pair_scroll = ttk.Scrollbar(pair_wrap, orient="vertical", command=self.pair_table.yview)
+        self.pair_table.configure(yscrollcommand=pair_scroll.set)
+        self.pair_table.grid(row=0, column=0, sticky="nsew")
+        pair_scroll.grid(row=0, column=1, sticky="ns")
+        pair_wrap.columnconfigure(0, weight=1)
+        self.pair_empty_label = ttk.Label(pairing, textvariable=self.pair_empty_var, style="Hint.TLabel")
+        self.pair_empty_label.grid(row=2, column=0, columnspan=2, sticky="w", pady=(SPACE_SM, 0))
+        self.manual_pair_btn = ttk.Button(pairing, text="手动配对", command=self._manual_pair)
+        self.manual_pair_btn.grid(row=3, column=0, sticky="w", pady=(SPACE_SM, 0))
+        pairing.columnconfigure(0, weight=1)
 
-        cap3 = ttk.LabelFrame(advanced, text="CAP3")
-        cap3.grid(row=1, column=0, sticky="ew", padx=8, pady=4)
-        ttk.Label(cap3, text="重叠长度 -o").grid(row=0, column=0, sticky="w", padx=8, pady=4)
-        ttk.Entry(cap3, textvariable=self.cap3_overlap_var, width=10).grid(row=0, column=1, sticky="w", padx=8)
-        ttk.Label(cap3, text="重叠一致性 -p").grid(row=0, column=2, sticky="w", padx=8)
-        ttk.Entry(cap3, textvariable=self.cap3_identity_var, width=10).grid(row=0, column=3, sticky="w", padx=8)
+        advanced = ttk.LabelFrame(frm, text="高级设置", padding=SPACE_MD)
+        advanced.grid(row=3, column=0, sticky="ew", pady=(0, SPACE_MD))
 
-        filters = ttk.LabelFrame(advanced, text="筛选与上限")
-        filters.grid(row=2, column=0, sticky="ew", padx=8, pady=4)
-        ttk.Label(filters, text="cluster 最小计数").grid(row=0, column=0, sticky="w", padx=8, pady=4)
-        ttk.Entry(filters, textvariable=self.min_cluster_count_var, width=10).grid(row=0, column=1, sticky="w", padx=8)
-        ttk.Label(filters, text="组装前序列上限").grid(row=0, column=2, sticky="w", padx=8)
-        ttk.Entry(filters, textvariable=self.max_unique_var, width=10).grid(row=0, column=3, sticky="w", padx=8)
+        flash = ttk.LabelFrame(advanced, text="FLASH", padding=SPACE_SM)
+        flash.grid(row=0, column=0, sticky="nsew", padx=(0, SPACE_SM), pady=(0, SPACE_SM))
+        ttk.Label(flash, text="最小重叠 -m", style="Surface.TLabel").grid(row=0, column=0, sticky="w", padx=(0, SPACE_SM), pady=SPACE_XS)
+        self.flash_min_entry = ttk.Entry(flash, textvariable=self.flash_min_var, width=10)
+        self.flash_min_entry.grid(row=0, column=1, sticky="w", pady=SPACE_XS)
+        ttk.Label(flash, text="最大错配比例 -x", style="Surface.TLabel").grid(row=1, column=0, sticky="w", padx=(0, SPACE_SM), pady=SPACE_XS)
+        self.flash_mismatch_entry = ttk.Entry(flash, textvariable=self.flash_mismatch_var, width=10)
+        self.flash_mismatch_entry.grid(row=1, column=1, sticky="w", pady=SPACE_XS)
+
+        cap3 = ttk.LabelFrame(advanced, text="CAP3", padding=SPACE_SM)
+        cap3.grid(row=0, column=1, sticky="nsew", pady=(0, SPACE_SM))
+        ttk.Label(cap3, text="重叠长度 -o", style="Surface.TLabel").grid(row=0, column=0, sticky="w", padx=(0, SPACE_SM), pady=SPACE_XS)
+        self.cap3_overlap_entry = ttk.Entry(cap3, textvariable=self.cap3_overlap_var, width=10)
+        self.cap3_overlap_entry.grid(row=0, column=1, sticky="w", pady=SPACE_XS)
+        ttk.Label(cap3, text="重叠一致性 -p", style="Surface.TLabel").grid(row=1, column=0, sticky="w", padx=(0, SPACE_SM), pady=SPACE_XS)
+        self.cap3_identity_entry = ttk.Entry(cap3, textvariable=self.cap3_identity_var, width=10)
+        self.cap3_identity_entry.grid(row=1, column=1, sticky="w", pady=SPACE_XS)
+
+        filters = ttk.LabelFrame(advanced, text="筛选与上限", padding=SPACE_SM)
+        filters.grid(row=1, column=0, sticky="nsew", padx=(0, SPACE_SM))
+        ttk.Label(filters, text="cluster 最小计数", style="Surface.TLabel").grid(row=0, column=0, sticky="w", padx=(0, SPACE_SM), pady=SPACE_XS)
+        self.min_cluster_entry = ttk.Entry(filters, textvariable=self.min_cluster_count_var, width=10)
+        self.min_cluster_entry.grid(row=0, column=1, sticky="w", pady=SPACE_XS)
+        ttk.Label(filters, text="组装前序列上限", style="Surface.TLabel").grid(row=1, column=0, sticky="w", padx=(0, SPACE_SM), pady=SPACE_XS)
+        self.max_unique_entry = ttk.Entry(filters, textvariable=self.max_unique_var, width=10)
+        self.max_unique_entry.grid(row=1, column=1, sticky="w", pady=SPACE_XS)
         ttk.Label(
             filters,
             text="超过上限会失败，建议先检查扩增子多样性或过滤低质量读段",
-            wraplength=720,
-        ).grid(row=1, column=0, columnspan=4, sticky="w", padx=8, pady=4)
+            style="Hint.TLabel",
+            wraplength=400,
+        ).grid(row=2, column=0, columnspan=2, sticky="ew", pady=(SPACE_XS, 0))
 
-        primers = ttk.LabelFrame(advanced, text="引物")
-        primers.grid(row=3, column=0, sticky="ew", padx=8, pady=4)
-        ttk.Label(primers, text="正向引物").grid(row=0, column=0, sticky="w", padx=8, pady=4)
+        primers = ttk.LabelFrame(advanced, text="引物", padding=SPACE_SM)
+        primers.grid(row=1, column=1, sticky="nsew")
+        ttk.Label(primers, text="正向引物", style="Surface.TLabel").grid(row=0, column=0, sticky="w", padx=(0, SPACE_SM), pady=SPACE_XS)
         self.forward_primer_entry = ttk.Entry(primers, textvariable=self.forward_primer_var, width=28)
-        self.forward_primer_entry.grid(row=0, column=1, sticky="w", padx=8)
-        ttk.Label(primers, text="反向引物").grid(row=0, column=2, sticky="w", padx=8)
+        self.forward_primer_entry.grid(row=0, column=1, sticky="ew", pady=SPACE_XS)
+        ttk.Label(primers, text="反向引物", style="Surface.TLabel").grid(row=1, column=0, sticky="w", padx=(0, SPACE_SM), pady=SPACE_XS)
         self.reverse_primer_entry = ttk.Entry(primers, textvariable=self.reverse_primer_var, width=28)
-        self.reverse_primer_entry.grid(row=0, column=3, sticky="w", padx=8)
+        self.reverse_primer_entry.grid(row=1, column=1, sticky="ew", pady=SPACE_XS)
         self.primer_hint_var = tk.StringVar(value=self._primer_hint())
         ttk.Label(
             primers,
             textvariable=self.primer_hint_var,
-            wraplength=720,
-        ).grid(row=1, column=0, columnspan=4, sticky="w", padx=8, pady=4)
+            style="Hint.TLabel",
+            wraplength=420,
+        ).grid(row=2, column=0, columnspan=2, sticky="w", pady=(SPACE_XS, 0))
+        primers.columnconfigure(1, weight=1)
         advanced.columnconfigure(0, weight=1)
-        if len(self.primer_pairs) > 1:
+        advanced.columnconfigure(1, weight=1)
+        if self._primer_locked:
             self.forward_primer_entry.configure(state="disabled")
             self.reverse_primer_entry.configure(state="disabled")
 
-        ttk.Label(frm, textvariable=self.pair_summary_var, wraplength=760).grid(
-            row=3, column=0, columnspan=3, sticky="w", **pad
-        )
-        columns = ("sample", "lanes", "r1", "r2", "status")
-        self.pair_table = ttk.Treeview(frm, columns=columns, show="headings", height=6)
-        self.pair_table.heading("sample", text="样本")
-        self.pair_table.heading("lanes", text="泳道数")
-        self.pair_table.heading("r1", text="R1 文件")
-        self.pair_table.heading("r2", text="R2 文件")
-        self.pair_table.heading("status", text="状态")
-        self.pair_table.grid(row=4, column=0, columnspan=3, sticky="ew", padx=10, pady=4)
-        ttk.Button(frm, text="手动配对", command=self._manual_pair).grid(row=5, column=0, sticky="w", **pad)
-
-        ttk.Label(frm, textvariable=self.runtime_var).grid(row=6, column=0, columnspan=3, sticky="w", **pad)
-        ttk.Label(frm, textvariable=self.status_var).grid(row=7, column=0, columnspan=3, sticky="w", **pad)
-
-        btns = ttk.Frame(frm)
-        btns.grid(row=8, column=0, columnspan=3, sticky="w", **pad)
-        self.start_btn = ttk.Button(btns, text="开始", command=self._start)
-        self.start_btn.pack(side="left", padx=4)
+        run = ttk.LabelFrame(shell, text="运行", padding=SPACE_MD)
+        run.pack(fill="x", padx=SPACE_LG, pady=(0, SPACE_MD))
+        btns = ttk.Frame(run, style="Surface.TFrame")
+        btns.grid(row=0, column=0, sticky="ew")
+        self.start_btn = ttk.Button(btns, text="开始", command=self._start, style="Primary.TButton")
+        self.start_btn.pack(side="left")
         self.cancel_btn = ttk.Button(btns, text="取消", command=self._cancel, state="disabled")
-        self.cancel_btn.pack(side="left", padx=4)
-        ttk.Button(btns, text="打开输出目录", command=self._open_output).pack(side="left", padx=4)
-        ttk.Button(btns, text="关于", command=self._about).pack(side="left", padx=4)
+        self.cancel_btn.pack(side="left", padx=(SPACE_XL, 0))
+        self.open_output_btn = ttk.Button(btns, text="打开输出目录", command=self._open_output)
+        self.open_output_btn.pack(side="right")
+        self.runtime_label = ttk.Label(run, textvariable=self.runtime_var, style="Hint.TLabel", wraplength=980)
+        self.runtime_label.grid(row=1, column=0, sticky="ew", pady=(SPACE_MD, SPACE_XS))
+        self.status_caption = ttk.Label(run, text="状态", style="Surface.TLabel")
+        self.status_caption.grid(row=2, column=0, sticky="w")
+        self.status_label = ttk.Label(run, textvariable=self.status_var, style="Status.TLabel", wraplength=980)
+        self.status_label.grid(row=3, column=0, sticky="ew")
+        self.progress = ttk.Progressbar(run, mode="indeterminate")
+        self.progress.grid(row=4, column=0, sticky="ew", pady=(SPACE_SM, 0))
+        self.progress.grid_remove()
+        run.columnconfigure(0, weight=1)
 
-        ttk.Label(frm, text="批次清单").grid(row=9, column=0, sticky="w", **pad)
-        self.summary = tk.Text(frm, height=8, wrap="word")
-        self.summary.grid(row=10, column=0, columnspan=3, sticky="nsew", padx=10, pady=6)
-        ttk.Label(frm, text="批次质控汇总").grid(row=11, column=0, sticky="w", **pad)
-        qc_frame = ttk.Frame(frm)
-        qc_frame.grid(row=12, column=0, columnspan=3, sticky="nsew", padx=10, pady=6)
+        results = ttk.LabelFrame(frm, text="结果", padding=SPACE_MD)
+        results.grid(row=4, column=0, sticky="nsew")
+        ttk.Label(results, text="批次清单", style="Section.TLabel").grid(row=0, column=0, sticky="w")
+        summary_wrap = ttk.Frame(results, style="Surface.TFrame")
+        summary_wrap.grid(row=1, column=0, sticky="nsew", pady=(SPACE_XS, SPACE_MD))
+        self.summary = tk.Text(
+            summary_wrap,
+            height=8,
+            wrap="word",
+            font=self._font(12),
+            fg=COLOR_TEXT,
+            bg=COLOR_SURFACE,
+            relief="solid",
+            bd=1,
+            highlightthickness=2,
+            highlightbackground=COLOR_LINE,
+            highlightcolor=COLOR_FOCUS,
+            padx=SPACE_SM,
+            pady=SPACE_SM,
+        )
+        summary_scroll = ttk.Scrollbar(summary_wrap, orient="vertical", command=self.summary.yview)
+        self.summary.configure(yscrollcommand=summary_scroll.set)
+        self.summary.grid(row=0, column=0, sticky="nsew")
+        summary_scroll.grid(row=0, column=1, sticky="ns")
+        summary_wrap.columnconfigure(0, weight=1)
+        summary_wrap.rowconfigure(0, weight=1)
+        self._show_summary_placeholder()
+
+        ttk.Label(results, text="批次质控汇总", style="Section.TLabel").grid(row=2, column=0, sticky="w")
+        qc_frame = ttk.Frame(results, style="Surface.TFrame")
+        qc_frame.grid(row=3, column=0, sticky="nsew", pady=(SPACE_XS, 0))
         qc_columns = tuple(key for key, _title in QC_COLUMNS)
         self.qc_table = ttk.Treeview(qc_frame, columns=qc_columns, show="headings", height=6)
         qc_widths = {
@@ -263,27 +471,219 @@ class App(_BaseTk):
         for key, title in QC_COLUMNS:
             self.qc_table.heading(key, text=title)
             self.qc_table.column(key, width=qc_widths[key], stretch=False)
-        qc_scroll = ttk.Scrollbar(qc_frame, orient="horizontal", command=self.qc_table.xview)
-        self.qc_table.configure(xscrollcommand=qc_scroll.set)
+        self.qc_table.tag_configure("failed", foreground=COLOR_DANGER)
+        self.qc_table.tag_configure("success", foreground=COLOR_OK)
+        self.qc_table.tag_configure("skipped", foreground=COLOR_WARN)
+        self.qc_table.tag_configure("not_run", foreground=COLOR_MUTED)
+        qc_scroll_x = ttk.Scrollbar(qc_frame, orient="horizontal", command=self.qc_table.xview)
+        qc_scroll_y = ttk.Scrollbar(qc_frame, orient="vertical", command=self.qc_table.yview)
+        self.qc_table.configure(xscrollcommand=qc_scroll_x.set, yscrollcommand=qc_scroll_y.set)
         self.qc_table.grid(row=0, column=0, sticky="nsew")
-        qc_scroll.grid(row=1, column=0, sticky="ew")
+        qc_scroll_y.grid(row=0, column=1, sticky="ns")
+        qc_scroll_x.grid(row=1, column=0, sticky="ew")
         qc_frame.columnconfigure(0, weight=1)
         qc_frame.rowconfigure(0, weight=1)
-        frm.columnconfigure(1, weight=1)
-        frm.rowconfigure(10, weight=1)
-        frm.rowconfigure(12, weight=1)
-        if self.input_var.get().strip():
+        self.qc_empty_label = ttk.Label(results, textvariable=self.qc_empty_var, style="Hint.TLabel")
+        self.qc_empty_label.grid(row=4, column=0, sticky="w", pady=(SPACE_SM, 0))
+        results.columnconfigure(0, weight=1)
+        results.rowconfigure(1, weight=1)
+        results.rowconfigure(3, weight=1)
+
+        frm.columnconfigure(0, weight=1)
+        frm.rowconfigure(4, weight=1)
+
+        self._run_widgets = [
+            self.input_entry,
+            self.output_entry,
+            self.input_browse_btn,
+            self.input_files_btn,
+            self.output_browse_btn,
+            self.manual_pair_btn,
+            self.flash_min_entry,
+            self.flash_mismatch_entry,
+            self.cap3_overlap_entry,
+            self.cap3_identity_entry,
+            self.min_cluster_entry,
+            self.max_unique_entry,
+            self.forward_primer_entry,
+            self.reverse_primer_entry,
+        ]
+        self.protocol("WM_DELETE_WINDOW", self._on_close)
+        self._restore_input(self._settings)
+        if self._restore_note:
+            self._set_status(self._restore_note)
+            self._set_status_kind("error")
+            self._set_pair_empty(self._restore_note)
+        elif self.input_mode == "files" or self.input_var.get().strip():
             self._refresh_pairing()
+        else:
+            self._set_pair_empty(PAIR_EMPTY_IDLE)
+
+    def _on_page_configure(self, _event=None) -> None:
+        self.canvas.configure(scrollregion=self.canvas.bbox("all"))
+
+    def _on_canvas_configure(self, event) -> None:
+        self.canvas.itemconfigure(self._page_window, width=event.width)
+        wrap = max(480, event.width - 80)
+        self.pair_summary_label.configure(wraplength=wrap)
+        self.runtime_label.configure(wraplength=wrap)
+        self.status_label.configure(wraplength=wrap)
+
+    def _on_mousewheel(self, event) -> None:
+        if os.name == "nt":
+            self.canvas.yview_scroll(int(-event.delta / 120), "units")
+        else:
+            self.canvas.yview_scroll(int(-event.delta), "units")
+
+    def _set_pair_empty(self, text: str | None) -> None:
+        if text:
+            self.pair_empty_var.set(text)
+            self.pair_empty_label.grid()
+        else:
+            self.pair_empty_label.grid_remove()
+
+    def _set_qc_empty(self, text: str | None) -> None:
+        if text:
+            self.qc_empty_var.set(text)
+            self.qc_empty_label.grid()
+        else:
+            self.qc_empty_label.grid_remove()
+
+    def _show_summary_placeholder(self) -> None:
+        self.summary.configure(state="normal")
+        self.summary.delete("1.0", "end")
+        self.summary.insert("1.0", SUMMARY_EMPTY)
+        self.summary.configure(fg=COLOR_MUTED)
+        self._summary_is_placeholder = True
+
+    def _set_status_kind(self, kind: str) -> None:
+        self._status_kind = kind
+        styles = {
+            "idle": "Status.TLabel",
+            "running": "Status.TLabel",
+            "ok": "Ok.TLabel",
+            "error": "Error.TLabel",
+        }
+        self.status_label.configure(style=styles.get(kind, "Status.TLabel"))
+
+    def _set_running_ui(self, running: bool) -> None:
+        entry_state = "disabled" if running else "normal"
+        for widget in self._run_widgets:
+            if widget in {self.forward_primer_entry, self.reverse_primer_entry} and self._primer_locked:
+                widget.configure(state="disabled")
+                continue
+            widget.configure(state=entry_state)
+        if running:
+            self.start_btn.configure(state="disabled")
+            self.cancel_btn.configure(state="normal")
+            self.progress.grid()
+            self.progress.start(12)
+        else:
+            self.start_btn.configure(state="normal")
+            self.cancel_btn.configure(state="disabled")
+            self.progress.stop()
+            self.progress.grid_remove()
 
     def _choose_input(self) -> None:
         path = filedialog.askdirectory(title="选择输入文件夹")
         if path:
             self._set_input_dir(path)
 
+    def _choose_input_files(self) -> None:
+        paths = filedialog.askopenfilenames(
+            title="选择 FASTQ 文件",
+            filetypes=[
+                ("FASTQ", " ".join(f"*{ext}" for ext in FASTQ_EXTENSIONS)),
+                ("所有文件", "*.*"),
+            ],
+        )
+        if paths:
+            self._set_input_files([Path(path) for path in paths])
+
     def _set_input_dir(self, path: str) -> None:
+        self.input_mode = "folder"
+        self.selected_files = []
+        self._syncing_input = True
         self.input_var.set(path)
+        self._syncing_input = False
         self.manual_pairs = []
         self._refresh_pairing()
+
+    def _set_input_files(self, paths: list[Path]) -> None:
+        files = unique_paths(paths)
+        self.input_mode = "files"
+        self.selected_files = files
+        self._syncing_input = True
+        self.input_var.set(file_summary(len(files)))
+        self._syncing_input = False
+        self.manual_pairs = []
+        self._refresh_pairing()
+
+    def _on_input_edited(self, _event=None) -> None:
+        if self._syncing_input or self._batch_running:
+            return
+        raw = self.input_var.get().strip()
+        if self.input_mode == "files" and raw == file_summary(len(self.selected_files)):
+            return
+        kind, path = classify_typed_input(raw)
+        if kind == "empty":
+            self.input_mode = "folder"
+            self.selected_files = []
+            self.manual_pairs = []
+            self._refresh_pairing()
+            return
+        if kind == "folder" and path is not None:
+            self._set_input_dir(str(path))
+            return
+        if kind == "files" and path is not None:
+            self._set_input_files([path])
+            return
+        self.input_mode = "folder"
+        self.selected_files = []
+        self.folder_scan = None
+        self.pair_summary_var.set("配对摘要：输入无效")
+        self._set_pair_empty(INVALID_INPUT)
+
+    def _restore_input(self, settings: dict) -> None:
+        saved_files = [Path(item) for item in settings.get("input_files") or [] if item]
+        if saved_files:
+            if missing_files(saved_files):
+                self.input_mode = "folder"
+                self.selected_files = []
+                self._syncing_input = True
+                self.input_var.set("")
+                self._syncing_input = False
+                self._restore_note = RESTORE_MISSING
+                return
+            self._set_input_files(saved_files)
+            return
+        saved_dir = str(settings.get("input_dir", "")).strip()
+        if saved_dir:
+            self._set_input_dir(saved_dir)
+
+    def _persist_settings(self) -> None:
+        options = None
+        try:
+            options = AnalysisOptions(
+                max_unique=int(self.max_unique_var.get().strip()),
+                min_cluster_count=int(self.min_cluster_count_var.get().strip()),
+                flash_min_overlap=int(self.flash_min_var.get().strip()),
+                flash_max_mismatch=float(self.flash_mismatch_var.get().strip()),
+                cap3_overlap=int(self.cap3_overlap_var.get().strip()),
+                cap3_identity=int(self.cap3_identity_var.get().strip()),
+                forward_primer=self.forward_primer_var.get(),
+                reverse_primer=self.reverse_primer_var.get(),
+                primer_pairs=list(self.primer_pairs) if len(self.primer_pairs) > 1 else [],
+            )
+        except ValueError:
+            options = AnalysisOptions()
+        input_dir = "" if self.input_mode == "files" else self.input_var.get().strip()
+        input_files = [str(path) for path in self.selected_files] if self.input_mode == "files" else []
+        save_settings(input_dir, self.output_var.get().strip(), options, input_files=input_files)
+
+    def _on_close(self) -> None:
+        self._persist_settings()
+        self.destroy()
 
     def _enable_drag_drop(self) -> None:
         if DND_FILES is None:
@@ -298,10 +698,17 @@ class App(_BaseTk):
             return
         paths = split_drop_paths(event.data)
         target_ok = event.widget in {self.input_label, self.input_entry}
-        if not target_ok or len(paths) != 1 or not Path(paths[0]).is_dir():
-            messagebox.showinfo(APP_NAME, "请拖入一个输入文件夹")
+        if not target_ok:
+            messagebox.showinfo(APP_NAME, DROP_TARGET)
             return
-        self._set_input_dir(paths[0])
+        kind, payload, error = classify_drop(paths)
+        if error or payload is None:
+            messagebox.showinfo(APP_NAME, error or DROP_REJECT)
+            return
+        if kind == "folder":
+            self._set_input_dir(str(payload))
+            return
+        self._set_input_files(list(payload))
 
     def _choose_output(self) -> None:
         path = filedialog.askdirectory(title="选择输出目录")
@@ -318,8 +725,10 @@ class App(_BaseTk):
                 f"cd-hit-est {tools.cdhit_version}；"
                 f"CAP3 {tools.cap3_version}（{tools.cap3_label}）"
             )
+            self.runtime_label.configure(style="Hint.TLabel")
         except BatchError as exc:
             self.runtime_var.set(f"运行环境：{exc}")
+            self.runtime_label.configure(style="Error.TLabel")
 
     def _read_options(self) -> AnalysisOptions | None:
         try:
@@ -336,50 +745,84 @@ class App(_BaseTk):
             )
             options.validate()
         except ValueError:
+            self._set_status("高级设置、序列上限和 cluster 最小计数必须是数字")
+            self._set_status_kind("error")
             messagebox.showerror(APP_NAME, "高级设置、序列上限和 cluster 最小计数必须是数字")
             return None
         except BatchError as exc:
+            self._set_status(str(exc))
+            self._set_status_kind("error")
             messagebox.showerror(APP_NAME, str(exc))
             return None
         return options
 
     def _start(self) -> None:
-        input_dir = self.input_var.get().strip()
+        self._on_input_edited()
         output_dir = self.output_var.get().strip()
         options = self._read_options()
         if options is None:
             return
-        if not input_dir or not output_dir:
-            messagebox.showerror(APP_NAME, "请选择输入文件夹和输出目录")
+        if (self.input_mode != "files" and not self.input_var.get().strip()) or not output_dir:
+            self._set_status("请选择输入和输出目录")
+            self._set_status_kind("error")
+            messagebox.showerror(APP_NAME, "请选择输入和输出目录")
             return
+        input_dir = ""
+        input_files: list[Path] | None = None
         try:
-            input_dir = str(require_input_dir(input_dir))
+            if self.input_mode == "files":
+                absent = missing_files(self.selected_files)
+                if absent:
+                    raise BatchError(MISSING_FILES.format(names="、".join(path.name for path in absent)))
+                if not self.selected_files:
+                    raise BatchError(INVALID_INPUT)
+                input_files = list(self.selected_files)
+            else:
+                kind, path = classify_typed_input(self.input_var.get())
+                if kind == "folder" and path is not None:
+                    input_dir = str(require_input_dir(path))
+                elif kind == "files" and path is not None:
+                    input_files = [path]
+                    self._set_input_files(input_files)
+                else:
+                    raise BatchError(INVALID_INPUT)
             output_dir = str(prepare_output_dir(output_dir))
             detect_toolchain()
         except BatchError as exc:
+            self._set_status(str(exc))
+            self._set_status_kind("error")
             messagebox.showerror(APP_NAME, str(exc))
             return
 
         self.cancel_event.clear()
-        self.start_btn.configure(state="disabled")
-        self.cancel_btn.configure(state="normal")
+        self._set_running_ui(True)
+        self.summary.configure(state="normal", fg=COLOR_TEXT)
         self.summary.delete("1.0", "end")
+        self._summary_is_placeholder = False
         self._clear_qc_table()
+        self._set_qc_empty("正在运行。完成后这里显示质控汇总。")
         self._output_dir = output_dir
         self._batch_running = True
         self._batch_started_at = time.monotonic()
         self._sample_started_at = None
         self._current_sample = ""
+        self._set_status_kind("running")
         self._set_status("开始")
         self._tick_timer()
         self.worker = threading.Thread(
             target=self._run,
-            args=(input_dir, output_dir, options),
+            args=(input_dir, output_dir, options, input_files),
             daemon=True,
         )
         self.worker.start()
 
-    def _run(self, input_dir: str, output_dir: str, options: AnalysisOptions) -> None:
+    def _run(
+        self,
+        input_dir: str,
+        output_dir: str,
+        options: AnalysisOptions,
+        input_files: list[Path] | None = None,
+    ) -> None:
         def progress(sample, step, index, total, runtime):
             text = f"{step}"
             if sample:
@@ -400,15 +843,21 @@ class App(_BaseTk):
 
         try:
             summary = run_batch(
-                Path(input_dir),
+                Path(input_dir) if input_dir else None,
                 Path(output_dir),
                 confirm_overwrite=confirm_overwrite,
                 progress=progress,
                 cancel_event=self.cancel_event,
                 options=options,
                 manual_pairs=list(self.manual_pairs),
+                input_files=input_files,
             )
-            save_settings(input_dir, output_dir, options)
+            save_settings(
+                input_dir,
+                output_dir,
+                options,
+                input_files=[str(path) for path in input_files] if input_files else [],
+            )
             if len(options.primer_pairs) <= 1:
                 save_primer_config(options.primer_pairs)
             self.after(0, lambda: self._finish(summary, None))
@@ -453,15 +902,22 @@ class App(_BaseTk):
 
     def _finish(self, summary: str, error: str | None) -> None:
         self._stop_timer()
-        self.start_btn.configure(state="normal")
-        self.cancel_btn.configure(state="disabled")
+        self._set_running_ui(False)
         if error:
-            self.status_var.set("未开始")
+            self.status_var.set(error)
+            self._status_base = error
+            self._set_status_kind("error")
+            self._show_summary_placeholder()
+            self._set_qc_empty(QC_EMPTY_IDLE)
             messagebox.showerror(APP_NAME, error)
             return
         self.status_var.set("完成")
+        self._status_base = "完成"
+        self._set_status_kind("ok")
+        self.summary.configure(state="normal", fg=COLOR_TEXT)
         self.summary.delete("1.0", "end")
         self.summary.insert("1.0", summary)
+        self._summary_is_placeholder = False
         self._show_qc_table()
 
     def _clear_qc_table(self) -> None:
@@ -472,10 +928,17 @@ class App(_BaseTk):
         self._clear_qc_table()
         path = Path(getattr(self, "_output_dir", "")) / "batch_summary.tsv"
         if not path.is_file():
+            self._set_qc_empty(QC_EMPTY_MISSING)
             return
         rows = read_qc_table(path)
         for row in rows[1:]:
-            self.qc_table.insert("", "end", values=row)
+            status = row[8] if len(row) > 8 else ""
+            tags = (status,) if status in {"success", "failed", "skipped", "not_run"} else ()
+            self.qc_table.insert("", "end", values=row, tags=tags)
+        if self.qc_table.get_children():
+            self._set_qc_empty(None)
+        else:
+            self._set_qc_empty("质控汇总是空的。可打开输出目录核对 batch_summary.tsv。")
 
     def _primer_hint(self) -> str:
         if len(self.primer_pairs) > 1:
@@ -503,13 +966,31 @@ class App(_BaseTk):
             os.system(f'open "{folder}"')
 
     def _refresh_pairing(self) -> None:
-        folder = Path(self.input_var.get().strip())
+        raw = self.input_var.get().strip()
         for row in self.pair_table.get_children():
             self.pair_table.delete(row)
-        if not folder.is_dir():
-            self.pair_summary_var.set("配对摘要：输入文件夹不存在")
-            return
-        scan = scan_fastq_folder(folder)
+        if self.input_mode == "files":
+            if not self.selected_files:
+                self.pair_summary_var.set("配对摘要：尚未扫描")
+                self._set_pair_empty(PAIR_EMPTY_IDLE)
+                return
+            absent = missing_files(self.selected_files)
+            if absent:
+                self.pair_summary_var.set("配对摘要：选中的 FASTQ 文件不存在")
+                self._set_pair_empty(MISSING_FILES.format(names="、".join(path.name for path in absent)))
+                return
+            scan = scan_fastq_files(self.selected_files)
+        else:
+            if not raw:
+                self.pair_summary_var.set("配对摘要：尚未扫描")
+                self._set_pair_empty(PAIR_EMPTY_IDLE)
+                return
+            folder = Path(raw)
+            if not folder.is_dir():
+                self.pair_summary_var.set("配对摘要：输入无效")
+                self._set_pair_empty(INVALID_INPUT)
+                return
+            scan = scan_fastq_folder(folder)
         for sample_name, r1, r2 in self.manual_pairs:
             apply_manual_pair(scan, sample_name, r1, r2)
         self.folder_scan = scan
@@ -531,6 +1012,7 @@ class App(_BaseTk):
                     len(sample.r2_files),
                     sample.status,
                 ),
+                tags=(sample.status,),
             )
         missing = sum(1 for sample in scan.samples for text in sample.errors if "缺少" in text)
         duplicates = sum(1 for sample in scan.samples for text in sample.errors if "多个" in text)
@@ -539,6 +1021,10 @@ class App(_BaseTk):
             f"分块 {len(chunks)}，缺少配对 {missing}，重复文件 {duplicates}，"
             f"无法配对 {len(scan.unpaired_files)}，歧义 {len(scan.ambiguous_files)}"
         )
+        if scan.samples:
+            self._set_pair_empty(None)
+        else:
+            self._set_pair_empty(PAIR_EMPTY_NONE)
         self._validate_headers_async(scan)
 
     def _validate_headers_async(self, scan) -> None:
@@ -563,35 +1049,56 @@ class App(_BaseTk):
                     for item, sample in zip(self.pair_table.get_children(), scan.samples):
                         values = list(self.pair_table.item(item, "values"))
                         values[-1] = sample.status
-                        self.pair_table.item(item, values=values)
+                        self.pair_table.item(item, values=values, tags=(sample.status,))
 
             self.after(0, show)
 
         threading.Thread(target=work, daemon=True).start()
 
     def _manual_pair(self) -> None:
-        folder = Path(self.input_var.get().strip())
-        if not folder.is_dir():
-            messagebox.showerror(APP_NAME, "请先选择输入文件夹")
-            return
+        if self.input_mode == "files":
+            if not self.selected_files:
+                messagebox.showerror(APP_NAME, "请先选择 FASTQ 文件")
+                return
+            file_map = {str(path): path for path in self.selected_files}
+            files = sorted(file_map)
+        else:
+            raw = self.input_var.get().strip()
+            folder = Path(raw)
+            if not raw or not folder.is_dir():
+                messagebox.showerror(APP_NAME, "请先选择输入文件夹或 FASTQ 文件")
+                return
+            file_map = {path.name: path for path in folder.iterdir() if path.is_file()}
+            files = sorted(file_map)
         dialog = tk.Toplevel(self)
         dialog.title("手动配对")
+        dialog.transient(self)
+        dialog.resizable(False, False)
+        dialog.configure(bg=COLOR_BG)
+        body = ttk.Frame(dialog, padding=SPACE_LG)
+        body.pack(fill="both", expand=True)
         sample_var = tk.StringVar()
         r1_var = tk.StringVar()
         r2_var = tk.StringVar()
-        files = sorted(path.name for path in folder.iterdir() if path.is_file())
-        ttk.Label(dialog, text="样本名").grid(row=0, column=0, padx=8, pady=4)
-        ttk.Entry(dialog, textvariable=sample_var, width=40).grid(row=0, column=1, padx=8, pady=4)
-        ttk.Label(dialog, text="R1 文件").grid(row=1, column=0, padx=8, pady=4)
-        ttk.Combobox(dialog, textvariable=r1_var, values=files, width=38).grid(row=1, column=1, padx=8, pady=4)
-        ttk.Label(dialog, text="R2 文件").grid(row=2, column=0, padx=8, pady=4)
-        ttk.Combobox(dialog, textvariable=r2_var, values=files, width=38).grid(row=2, column=1, padx=8, pady=4)
+        ttk.Label(body, text="样本名").grid(row=0, column=0, sticky="w", pady=SPACE_XS)
+        sample_entry = ttk.Entry(body, textvariable=sample_var, width=40)
+        sample_entry.grid(row=0, column=1, sticky="ew", padx=(SPACE_SM, 0), pady=SPACE_XS)
+        ttk.Label(body, text="R1 文件").grid(row=1, column=0, sticky="w", pady=SPACE_XS)
+        ttk.Combobox(body, textvariable=r1_var, values=files, width=38).grid(
+            row=1, column=1, sticky="ew", padx=(SPACE_SM, 0), pady=SPACE_XS
+        )
+        ttk.Label(body, text="R2 文件").grid(row=2, column=0, sticky="w", pady=SPACE_XS)
+        ttk.Combobox(body, textvariable=r2_var, values=files, width=38).grid(
+            row=2, column=1, sticky="ew", padx=(SPACE_SM, 0), pady=SPACE_XS
+        )
+        actions = ttk.Frame(body)
+        actions.grid(row=3, column=0, columnspan=2, sticky="e", pady=(SPACE_MD, 0))
 
         def confirm():
             sample = sample_var.get().strip()
-            r1 = folder / r1_var.get().strip()
-            r2 = folder / r2_var.get().strip()
-            if not sample or not r1.is_file() or not r2.is_file():
+            r1 = file_map.get(r1_var.get().strip())
+            r2 = file_map.get(r2_var.get().strip())
+            if not sample or r1 is None or r2 is None or not r1.is_file() or not r2.is_file():
                 messagebox.showerror(APP_NAME, "请填写样本名并选择 R1 和 R2 文件")
                 return
             try:
@@ -603,10 +1110,48 @@ class App(_BaseTk):
             dialog.destroy()
             self._refresh_pairing()
 
-        ttk.Button(dialog, text="确认", command=confirm).grid(row=3, column=1, sticky="e", padx=8, pady=8)
+        ttk.Button(actions, text="取消", command=dialog.destroy).pack(side="right")
+        ttk.Button(actions, text="确认", command=confirm).pack(side="right", padx=(0, SPACE_SM))
+        dialog.bind("<Escape>", lambda _event: dialog.destroy())
+        dialog.grab_set()
+        sample_entry.focus_set()
+        dialog.wait_window()
 
     def _about(self) -> None:
-        messagebox.showinfo("关于", ABOUT_TEXT + f"\n版本 {__version__}")
+        dialog = tk.Toplevel(self)
+        dialog.title("关于")
+        dialog.transient(self)
+        dialog.geometry("640x560")
+        dialog.minsize(480, 360)
+        dialog.configure(bg=COLOR_BG)
+        body = ttk.Frame(dialog, padding=SPACE_LG)
+        body.pack(fill="both", expand=True)
+        text = tk.Text(
+            body,
+            wrap="word",
+            font=self._font(12),
+            fg=COLOR_TEXT,
+            bg=COLOR_SURFACE,
+            relief="solid",
+            bd=1,
+            highlightthickness=2,
+            highlightbackground=COLOR_LINE,
+            highlightcolor=COLOR_FOCUS,
+            padx=SPACE_SM,
+            pady=SPACE_SM,
+        )
+        scroll = ttk.Scrollbar(body, orient="vertical", command=text.yview)
+        text.configure(yscrollcommand=scroll.set)
+        text.pack(side="left", fill="both", expand=True)
+        scroll.pack(side="right", fill="y")
+        text.insert("1.0", ABOUT_TEXT + f"\n版本 {__version__}")
+        text.configure(state="disabled")
+        footer = ttk.Frame(dialog, padding=(SPACE_LG, 0, SPACE_LG, SPACE_LG))
+        footer.pack(fill="x")
+        ttk.Button(footer, text="关闭", command=dialog.destroy).pack(side="right")
+        dialog.bind("<Escape>", lambda _event: dialog.destroy())
+        dialog.grab_set()
+        dialog.focus_set()
 
 
 def run_gui() -> None:

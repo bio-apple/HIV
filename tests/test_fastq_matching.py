@@ -6,7 +6,7 @@ from pathlib import Path
 from hiv_assemble.errors import SampleError
 from hiv_assemble.fastq.filename_parser import parse_fastq_filename
 from hiv_assemble.fastq.header_parser import parse_header
-from hiv_assemble.fastq.pairing import apply_manual_pair, scan_fastq_folder
+from hiv_assemble.fastq.pairing import apply_manual_pair, scan_fastq_files, scan_fastq_folder
 from hiv_assemble.reads import validate_pair
 
 
@@ -109,6 +109,42 @@ class PairingEngineTests(unittest.TestCase):
             apply_manual_pair(scan, "MANUAL1", r1, r2)
             manual = next(sample for sample in scan.samples if sample.sample == "MANUAL1")
             self.assertEqual(manual.pairs[0].naming_format, "manual")
+
+    def test_selected_files_ignore_unselected_siblings(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            folder = Path(tmp)
+            touch(
+                folder,
+                "1_R1.fastq.gz",
+                "1_R2.fastq.gz",
+                "10_R1.fastq.gz",
+                "10_R2.fastq.gz",
+            )
+            scan = scan_fastq_files([folder / "1_R1.fastq.gz", folder / "1_R2.fastq.gz"])
+            self.assertEqual([sample.sample for sample in scan.samples], ["1"])
+
+    def test_selected_files_from_different_folders_and_duplicates(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            left = root / "a"
+            right = root / "b"
+            left.mkdir()
+            right.mkdir()
+            touch(left, "S_R1.fastq.gz")
+            touch(right, "S_R2.fastq.gz")
+            scan = scan_fastq_files([left / "S_R1.fastq.gz", right / "S_R2.fastq.gz", left / "S_R1.fastq.gz"])
+            self.assertEqual(len(scan.samples), 1)
+            self.assertEqual(scan.samples[0].status, "PASS")
+            self.assertEqual(len(scan.samples[0].pairs), 1)
+
+            other = root / "c"
+            other.mkdir()
+            touch(other, "S_R1.fastq.gz")
+            conflict = scan_fastq_files(
+                [left / "S_R1.fastq.gz", other / "S_R1.fastq.gz", right / "S_R2.fastq.gz"]
+            )
+            self.assertEqual(conflict.samples[0].status, "ERROR")
+            self.assertTrue(any("多个 R1" in text for text in conflict.samples[0].errors))
 
 
 class HeaderValidationTests(unittest.TestCase):

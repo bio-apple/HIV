@@ -1,6 +1,6 @@
 # HIVAmpliconAssemble
 
-面向 64 位 Windows 10/11 的 HIV 扩增子分析程序。输入一个文件夹中的 Illumina 双端 FASTQ，输出每个样本的 contig FASTA。
+面向 64 位 Windows 10/11 的 HIV 扩增子分析程序。输入一个文件夹中的 Illumina 双端 FASTQ，或直接选择多个 FASTQ 文件，输出每个样本的 contig FASTA。
 
 ## 工具版本
 
@@ -14,7 +14,7 @@ CAP3 仅限非营利使用。出处见 `tools/README.md` 和程序“关于”�
 
 ## 分析流程
 
-1. 扫描输入文件夹这一层，按文件名配对 R1/R2。同一文库的多条泳道和分块归入同一样本。
+1. 扫描输入文件夹这一层，或只处理选中的 FASTQ 文件，按文件名配对 R1/R2。同一文库的多条泳道和分块归入同一样本。选中的文件可以来自不同文件夹；未选中的同目录文件不进入分析。
 2. 核对 FASTQ 完整性、gzip、扩展名、读段数量、读段标识和方向。多泳道或分块先逐对核对，再核对拼接后的总数。
 3. 用 fastp 做两轮质控。
 4. 若提供了引物，用 cutadapt 切除引物。匹配不上，或切除后任一条短于 75 bp 的读段对会丢掉。未提供引物时跳过。
@@ -81,7 +81,7 @@ reverse_primer_2 = CCTTAATTGG
 
 ## Windows 使用方式
 
-图形界面可拖入一个输入文件夹。结束后可查看批次清单和质控汇总表。
+图形界面可拖入一个输入文件夹，或一组 FASTQ 文件，也可点「选择文件」多选。命令行 `--input` 仍只接受文件夹。结束后可查看批次清单和质控汇总表。
 
 便携版：按 `tools/README.md` 放入官方工具，运行 `packaging/windows/build.ps1` 和 `packaging/windows/make_portable.ps1`，解压 `dist/HIVAmpliconAssemble-portable.zip` 后直接运行 `HIVAmpliconAssemble.exe`。
 
