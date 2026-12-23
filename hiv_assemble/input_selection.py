@@ -10,7 +10,7 @@ DROP_TARGET = "请拖到数据导入页的拖放区域。"
 INVALID_INPUT = "输入无效。请选择文件夹或 FASTQ 文件。"
 MISSING_FILES = "以下 FASTQ 文件不存在：{names}。请重新选择。"
 RESTORE_MISSING = "上次选中的 FASTQ 文件已不存在，请重新选择。"
-DELETE_FOLDER_MODE = "文件夹模式不能按样本删除。请改用选择文件，或清空后重新选择。"
+DELETE_FOLDER_MODE = "文件夹模式不能按样本删除。请改用浏览并选择 FASTQ 文件。"
 DELETE_NEED_SELECTION = "请先选择要删除的样本"
 DELETE_CONFIRM = "是否从本次输入中删除选中的样本？"
 

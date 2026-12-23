@@ -18,6 +18,7 @@ from hiv_assemble import APP_NAME, __version__
 from hiv_assemble.errors import BatchError, SampleError
 from hiv_assemble.fastq.filename_parser import FASTQ_EXTENSIONS
 from hiv_assemble.fastq.pairing import apply_manual_pair, scan_fastq_files, scan_fastq_folder
+from hiv_assemble.input_dialog import choose_input
 from hiv_assemble.input_selection import (
     DROP_REJECT,
     DROP_TARGET,
@@ -380,9 +381,8 @@ class App(_BaseTk):
         header.pack(fill="x")
         ttk.Label(header, text=APP_NAME, style="Title.TLabel").pack(side="left")
         ttk.Label(header, text=f"版本 {__version__}", style="Muted.TLabel").pack(side="left", padx=(SPACE_MD, 0), pady=(6, 0))
-        ttk.Button(header, text="关于", command=self._about).pack(side="right")
         self.header_status_label = ttk.Label(header, textvariable=self.header_status_var, style="Status.TLabel")
-        self.header_status_label.pack(side="right", padx=(0, SPACE_MD), pady=(6, 0))
+        self.header_status_label.pack(side="right", pady=(6, 0))
 
         body = ttk.Frame(self)
         body.pack(fill="both", expand=True)
@@ -429,12 +429,9 @@ class App(_BaseTk):
         self._build_settings(self._pages["settings"])
 
         self._run_widgets = [
-            self.input_entry,
             self.output_entry,
             self.batch_name_entry,
-            self.input_browse_btn,
-            self.input_files_btn,
-            self.input_clear_btn,
+            self.input_choose_btn,
             self.output_browse_btn,
             self.manual_pair_btn,
             self.delete_sample_btn,
@@ -462,8 +459,16 @@ class App(_BaseTk):
         self._show_page("overview")
 
     def _build_overview(self, page: ttk.Frame) -> None:
-        card = ttk.LabelFrame(page, text="项目概览", padding=SPACE_MD)
-        card.pack(fill="both", expand=True)
+        self.overview_canvas = tk.Canvas(page, highlightthickness=0, bg=COLOR_BG, bd=0)
+        overview_scroll = ttk.Scrollbar(page, orient="vertical", command=self.overview_canvas.yview)
+        self.overview_canvas.configure(yscrollcommand=overview_scroll.set)
+        overview_scroll.pack(side="right", fill="y")
+        self.overview_canvas.pack(side="left", fill="both", expand=True)
+        card = ttk.LabelFrame(self.overview_canvas, text="项目概览", padding=SPACE_MD)
+        window = self.overview_canvas.create_window((0, 0), window=card, anchor="nw")
+        card.bind("<Configure>", lambda _event: self.overview_canvas.configure(scrollregion=self.overview_canvas.bbox("all")))
+        self.overview_canvas.bind("<Configure>", lambda event: self.overview_canvas.itemconfigure(window, width=event.width))
+        self._bind_overview_scroll(self.overview_canvas)
         for var in (
             self.overview_input_var,
             self.overview_output_var,
@@ -476,9 +481,32 @@ class App(_BaseTk):
             ttk.Label(card, textvariable=var, style="Surface.TLabel", wraplength=900).pack(
                 anchor="w", pady=SPACE_XS
             )
+        ttk.Label(card, text="关于", style="Section.TLabel").pack(anchor="w", pady=(SPACE_MD, SPACE_XS))
+        about_body = ABOUT_TEXT + f"\n版本 {__version__}"
+        self.about_text = tk.Text(
+            card,
+            wrap="word",
+            height=about_body.count("\n") + 1,
+            font=self._font(12),
+            fg=COLOR_TEXT,
+            bg=COLOR_SURFACE,
+            relief="solid",
+            bd=1,
+            highlightthickness=2,
+            highlightbackground=COLOR_LINE,
+            highlightcolor=COLOR_FOCUS,
+            padx=SPACE_SM,
+            pady=SPACE_SM,
+        )
+        self.about_text.pack(fill="x")
+        self.about_text.insert("1.0", about_body)
+        self.about_text.bind("<Key>", self._about_text_key)
+        self.about_text.bind("<<Paste>>", lambda _event: "break")
+        self.about_text.bind("<<Cut>>", lambda _event: "break")
+        self._bind_overview_scroll(self.about_text)
         ttk.Label(card, text="历史分析记录", style="Section.TLabel").pack(anchor="w", pady=(SPACE_MD, SPACE_XS))
         history_wrap = ttk.Frame(card, style="Surface.TFrame")
-        history_wrap.pack(fill="both", expand=True)
+        history_wrap.pack(fill="x")
         columns = ("label", "success", "failed", "skipped", "summary")
         self.history_table = ttk.Treeview(history_wrap, columns=columns, show="headings", height=10)
         self.history_table.heading("label", text="批次名")
@@ -505,43 +533,70 @@ class App(_BaseTk):
         ttk.Button(actions, text="前往运行分析", command=lambda: self._show_page("run")).pack(
             side="left", padx=(SPACE_SM, 0)
         )
+        self._bind_overview_scroll(card)
+
+    def _bind_overview_scroll(self, widget: tk.Misc) -> None:
+        widget.bind("<MouseWheel>", self._on_overview_wheel, add="+")
+        widget.bind("<Button-4>", self._on_overview_wheel, add="+")
+        widget.bind("<Button-5>", self._on_overview_wheel, add="+")
+        for child in widget.winfo_children():
+            self._bind_overview_scroll(child)
+
+    def _on_overview_wheel(self, event) -> str:
+        if getattr(event, "num", None) == 4 or getattr(event, "delta", 0) > 0:
+            self.overview_canvas.yview_scroll(-1, "units")
+        else:
+            self.overview_canvas.yview_scroll(1, "units")
+        return "break"
+
+    def _about_text_key(self, event) -> str | None:
+        if event.state & 0x4 or event.state & 0x8 or event.state & 0x100000:
+            if event.keysym.lower() in {"c", "a"}:
+                return None
+        if event.keysym in {
+            "Left",
+            "Right",
+            "Up",
+            "Down",
+            "Home",
+            "End",
+            "Next",
+            "Prior",
+            "Shift_L",
+            "Shift_R",
+            "Control_L",
+            "Control_R",
+            "Meta_L",
+            "Meta_R",
+            "Alt_L",
+            "Alt_R",
+            "Command",
+        }:
+            return None
+        return "break"
 
     def _build_import(self, page: ttk.Frame) -> None:
         card = ttk.LabelFrame(page, text="数据导入", padding=SPACE_MD)
         card.pack(fill="x")
-        self.drop_zone = tk.Label(
+        self.drop_zone = tk.Frame(
             card,
-            text="拖入一个输入文件夹，或一组 FASTQ 文件\n支持 .fastq、.fq、.fastq.gz、.fq.gz",
+            bg=COLOR_SURFACE,
+            highlightbackground=COLOR_LINE,
+            highlightthickness=1,
+            bd=0,
+        )
+        self.drop_zone.pack(fill="x")
+        self.drop_hint = tk.Label(
+            self.drop_zone,
+            text="拖入一个输入文件夹，或一组 FASTQ 文件\n支持 .fastq、.fq、.fastq.gz、.fq.gz\n已选文件时，再次浏览或拖入 FASTQ 会追加。",
             bg=COLOR_SURFACE,
             fg=COLOR_MUTED,
             font=self._font(12),
-            relief="solid",
-            bd=1,
-            padx=SPACE_LG,
-            pady=SPACE_XL,
+            justify="center",
         )
-        self.drop_zone.pack(fill="x")
-        self.input_label = self.drop_zone
-
-        paths = ttk.Frame(card, style="Surface.TFrame")
-        paths.pack(fill="x", pady=(SPACE_MD, 0))
-        ttk.Label(paths, text="输入", style="Surface.TLabel").grid(row=0, column=0, sticky="w", padx=(0, SPACE_SM), pady=SPACE_XS)
-        self.input_entry = ttk.Entry(paths, textvariable=self.input_var)
-        self.input_entry.grid(row=0, column=1, sticky="ew", pady=SPACE_XS)
-        self.input_browse_btn = ttk.Button(paths, text="浏览", command=self._choose_input)
-        self.input_browse_btn.grid(row=0, column=2, padx=(SPACE_SM, 0), pady=SPACE_XS)
-        self.input_files_btn = ttk.Button(paths, text="选择文件", command=self._choose_input_files)
-        self.input_files_btn.grid(row=0, column=3, padx=(SPACE_SM, 0), pady=SPACE_XS)
-        self.input_clear_btn = ttk.Button(paths, text="清空输入", command=self._clear_input)
-        self.input_clear_btn.grid(row=0, column=4, padx=(SPACE_XL, 0), pady=SPACE_XS)
-        ttk.Label(
-            paths,
-            text="也可在下方选择文件夹或 FASTQ。已选文件时，再次选择或拖入 FASTQ 会追加。",
-            style="Hint.TLabel",
-        ).grid(row=1, column=1, columnspan=4, sticky="w", pady=(SPACE_XS, 0))
-        self.input_entry.bind("<FocusOut>", self._on_input_edited)
-        self.input_entry.bind("<Return>", self._on_input_edited)
-        paths.columnconfigure(1, weight=1)
+        self.drop_hint.pack(fill="x", padx=SPACE_LG, pady=(SPACE_XL, SPACE_SM))
+        self.input_choose_btn = ttk.Button(self.drop_zone, text="浏览", command=self._choose_input)
+        self.input_choose_btn.pack(pady=(0, SPACE_XL))
 
     def _build_samples(self, page: ttk.Frame) -> None:
         pairing = ttk.LabelFrame(page, text="样本配对", padding=SPACE_MD)
@@ -1055,19 +1110,26 @@ class App(_BaseTk):
             self.progress.configure(value=0)
 
     def _choose_input(self) -> None:
-        path = filedialog.askdirectory(title="选择输入文件夹")
-        if path:
-            self._set_input_dir(path)
+        if self._batch_running:
+            return
+        initial = ""
+        if self.input_mode == "files" and self.selected_files:
+            initial = str(self.selected_files[0])
+        else:
+            initial = self.input_var.get().strip()
+        paths = choose_input(self, initial)
+        if paths is None:
+            return
+        kind, payload, error = classify_drop(paths)
+        if error or payload is None:
+            messagebox.showinfo(APP_NAME, error or DROP_REJECT)
+            return
+        if kind == "folder":
+            self._set_input_dir(str(payload))
             self._show_page("samples")
-
-    def _choose_input_files(self) -> None:
-        paths = filedialog.askopenfilenames(
-            title="选择 FASTQ 文件",
-            filetypes=fastq_filetypes(),
-        )
-        if paths:
-            self._accept_input_files([Path(path) for path in paths])
-            self._show_page("samples")
+            return
+        self._accept_input_files(list(payload))
+        self._show_page("samples")
 
     def _set_input_dir(self, path: str) -> None:
         self.input_mode = "folder"
@@ -1124,35 +1186,6 @@ class App(_BaseTk):
         self._syncing_input = False
         self._refresh_pairing()
         self._refresh_overview()
-
-    def _on_input_edited(self, _event=None, navigate: bool = True) -> None:
-        if self._syncing_input or self._batch_running:
-            return
-        raw = self.input_var.get().strip()
-        if self.input_mode == "files" and raw == file_summary(len(self.selected_files)):
-            return
-        kind, path = classify_typed_input(raw)
-        if kind == "empty":
-            self.input_mode = "folder"
-            self.selected_files = []
-            self.manual_pairs = []
-            self._refresh_pairing()
-            return
-        if kind == "folder" and path is not None:
-            self._set_input_dir(str(path))
-            if navigate:
-                self._show_page("samples")
-            return
-        if kind == "files" and path is not None:
-            self._set_input_files([path])
-            if navigate:
-                self._show_page("samples")
-            return
-        self.input_mode = "folder"
-        self.selected_files = []
-        self.folder_scan = None
-        self.pair_summary_var.set("配对摘要：输入无效")
-        self._set_pair_empty(INVALID_INPUT)
 
     def _restore_input(self, settings: dict) -> None:
         saved_files = [Path(item) for item in settings.get("input_files") or [] if item]
@@ -1251,7 +1284,7 @@ class App(_BaseTk):
     def _enable_drag_drop(self) -> None:
         if DND_FILES is None:
             return
-        for widget in (self.drop_zone, self.input_label, self.input_entry):
+        for widget in (self.drop_zone, self.drop_hint, self.input_choose_btn):
             widget.drop_target_register(DND_FILES)
             widget.dnd_bind("<<Drop>>", self._on_drop)
 
@@ -1260,7 +1293,7 @@ class App(_BaseTk):
             messagebox.showinfo(APP_NAME, "当前批次尚未结束")
             return
         paths = split_drop_paths(event.data)
-        target_ok = event.widget in {self.drop_zone, self.input_label, self.input_entry}
+        target_ok = event.widget in {self.drop_zone, self.drop_hint, self.input_choose_btn}
         if not target_ok:
             messagebox.showinfo(APP_NAME, DROP_TARGET)
             return
@@ -1310,7 +1343,6 @@ class App(_BaseTk):
         return options
 
     def _start(self) -> None:
-        self._on_input_edited(navigate=False)
         output_dir = self.output_var.get().strip()
         options = self._read_options()
         if options is None:
@@ -1813,43 +1845,6 @@ class App(_BaseTk):
         dialog.grab_set()
         sample_entry.focus_set()
         dialog.wait_window()
-
-    def _about(self) -> None:
-        dialog = tk.Toplevel(self)
-        dialog.title("关于")
-        dialog.transient(self)
-        dialog.geometry("640x560")
-        dialog.minsize(480, 360)
-        dialog.configure(bg=COLOR_BG)
-        body = ttk.Frame(dialog, padding=SPACE_LG)
-        body.pack(fill="both", expand=True)
-        text = tk.Text(
-            body,
-            wrap="word",
-            font=self._font(12),
-            fg=COLOR_TEXT,
-            bg=COLOR_SURFACE,
-            relief="solid",
-            bd=1,
-            highlightthickness=2,
-            highlightbackground=COLOR_LINE,
-            highlightcolor=COLOR_FOCUS,
-            padx=SPACE_SM,
-            pady=SPACE_SM,
-        )
-        scroll = ttk.Scrollbar(body, orient="vertical", command=text.yview)
-        text.configure(yscrollcommand=scroll.set)
-        text.pack(side="left", fill="both", expand=True)
-        scroll.pack(side="right", fill="y")
-        text.insert("1.0", ABOUT_TEXT + f"\n版本 {__version__}")
-        text.configure(state="disabled")
-        footer = ttk.Frame(dialog, padding=(SPACE_LG, 0, SPACE_LG, SPACE_LG))
-        footer.pack(fill="x")
-        ttk.Button(footer, text="关闭", command=dialog.destroy).pack(side="right")
-        dialog.bind("<Escape>", lambda _event: dialog.destroy())
-        dialog.grab_set()
-        dialog.focus_set()
-
 
 def run_gui() -> None:
     app = App()
