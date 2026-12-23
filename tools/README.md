@@ -4,9 +4,9 @@ Windows 安装包和便携包需要把下列官方程序放到本目录后再打
 
 - `flash.exe`：FLASH 1.2.11 官方 Windows 程序  
   https://ccb.jhu.edu/software/FLASH/
-- `cygwin/bin/cap3.exe` 与 `cygwin/bin/cygwin1.dll`：CAP3 官网 32 位 Cygwin 版及其运行库  
+- `cygwin/bin/cap3.exe` 与 `cygwin/bin/cygwin1.dll`：CAP3 2015-02-11 官网 32 位 Cygwin 版及其运行库  
   https://faculty.sites.iastate.edu/xqhuang/cap3-assembly-program
-- `linux/cap3`：CAP3 官网 64 位 Linux 版，安装时复制到 Ubuntu 的 `/opt/hiv-amplicon/cap3`
+- `linux/cap3`：CAP3 2015-02-11 官网 64 位 Linux 版，安装时复制到 Ubuntu 的 `/opt/hiv-amplicon/cap3`
 - `linux/fastp`：fastp 1.3.3 官方 Linux 程序，安装时复制到 Ubuntu 的 `/opt/hiv-amplicon/fastp`  
   http://opengene.org/fastp/fastp.1.3.3
 - `fastp/fastp.exe` 以及同目录 DLL：WSL 不可用时的 Windows 回退程序。需要 `libdeflate.dll`、`libgcc_s_seh-1.dll`、`libhwy.dll`、`libisal-2.dll`、`libstdc++-6.dll`、`libwinpthread-1.dll`

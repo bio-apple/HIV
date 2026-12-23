@@ -30,6 +30,7 @@ from hiv_assemble.versions import (
 ABOUT_TEXT = f"""HIVAmpliconAssemble
 
 用途：对 HIV 扩增子 Illumina 双端读段依次做 fastp 质控、cutadapt 引物切除、FLASH 双端合并、cd-hit-est 去冗余和 CAP3 组装，输出 contig FASTA。
+CAP3 默认重叠长度下限为 40，重叠一致性为 100。
 
 FLASH {FLASH_VERSION}
 出处：https://ccb.jhu.edu/software/FLASH/

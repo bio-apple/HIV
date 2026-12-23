@@ -1,6 +1,6 @@
 # Stanford HIVdb Sequence Analysis
 
-学习笔记。对象是 [HIVdb Program: Sequence Analysis](https://hivdb.stanford.edu/hivdb/by-sequences/)。该页是斯坦福 HIV Drug Resistance Database 的基因型耐药解释入口，输入 HIV-1 蛋白酶、逆转录酶和/或整合酶核酸序列，输出相对野生型的推断耐药水平。
+[HIVdb Program: Sequence Analysis](https://hivdb.stanford.edu/hivdb/by-sequences/) 是斯坦福 HIV Drug Resistance Database 的基因型耐药解释入口。输入 HIV-1 蛋白酶、逆转录酶和/或整合酶核酸序列，输出相对野生型的推断耐药水平。
 
 当前线上版本：Sierra 3.5.7（2026-09-27），HIVdb 算法 10.2（2026-04-26）。见 [Release Notes](https://hivdb.stanford.edu/page/release-notes/)。
 
@@ -53,7 +53,7 @@ HIVdb 接受用户提交的 PR、RT、IN 序列或突变列表，返回对常用
 [Release Notes](https://hivdb.stanford.edu/page/release-notes/)：
 
 - RT：NRTI 突变、NNRTI 突变、Other
-- PR：Major、Accessory（旧称 Minor）、Other
+- PR：Major、Accessory、Other
 - IN：Major、Accessory、Other
 
 Major 通常是非多态性、单独即可明显降低敏感性的突变。Accessory 多在与 Major 共存时起作用。Other 不计罚分。
@@ -79,7 +79,7 @@ Major 通常是非多态性、单独即可明显降低敏感性的突变。Acces
 - INSTI：BIC、CAB、DTG、EVG、RAL
 - PI：ATV/r、DRV/r、LPV/r，以及可选的 FPV/r、IDV/r、NFV、SQV/r、TPV/r
 
-算法 10.2 新增 islatravir（ISL）的完整打分和注释。[Algorithm updates](https://hivdb.stanford.edu/page/algorithm-updates/)
+算法 10.2 包含 islatravir（ISL）的完整打分和注释。[Algorithm updates](https://hivdb.stanford.edu/page/algorithm-updates/)
 
 ## 输出
 
@@ -94,7 +94,7 @@ Major 通常是非多态性、单独即可明显降低敏感性的突变。Acces
 
 还可选 Printable HTML，以及 CSV/JSON。机器可读结果包括 sequence summary、resistance summary、详细突变列表、未测序区间、氨基酸比对和 JSON 原始报告。
 
-用官网示例 `NC598-1997|AY030412` 实际跑通后，报告显示 PR 1–99、RT 1–240，亚型 B（2.26%），并给出 PI 与 RT 抑制剂的分级和罚分表。算法版本显示为 HIVDB 10.2（2026-04-26）。
+官网示例 `NC598-1997|AY030412` 的报告显示 PR 1–99、RT 1–240，亚型 B（2.26%），并给出 PI 与 RT 抑制剂的分级和罚分表。算法版本为 HIVDB 10.2（2026-04-26）。
 
 ## 程序化调用
 
@@ -110,10 +110,8 @@ sierrapy fasta input.fasta -o output.json
 
 ## 和本仓库扩增子流程的关系
 
-本仓库当前交付的是去冗余后的扩增子 FASTA，不是 HIVdb 默认假定的共识基因型序列。
+本仓库当前主交付物是每个样本的 CAP3 contig FASTA，即 `{样本名}.contigs.fasta`。去冗余 FASTA `cd-hit-est.fasta` 是组装前的中间文件。
 
-- `by-sequences` 适合一条或少量共识序列
-- 本流程一个样本可有数千条独特合并序列，超过网页 1000 条上限
-- NGS 低频突变应走 [by-reads](https://hivdb.stanford.edu/hivdb/by-reads/)。该入口需要 CodFreq，或先把 FASTQ 转成 CodFreq；默认最小深度 ≥50，突变检测阈值 ≥10%
-
-若后续要把本流程接到 HIVdb，需要先决定交付物是共识序列、代表性独特序列，还是 CodFreq 频率表。
+- `by-sequences` 适合一条或少量共识序列。样本 contig 若覆盖 PR、RT 或 IN，可作为该入口的输入
+- 去冗余后的独特合并序列一个样本可以有数千条，超过网页 1000 条上限
+- NGS 低频突变走 [by-reads](https://hivdb.stanford.edu/hivdb/by-reads/)。该入口需要 CodFreq，或先把 FASTQ 转成 CodFreq；默认最小深度 ≥50，突变检测阈值 ≥10%
