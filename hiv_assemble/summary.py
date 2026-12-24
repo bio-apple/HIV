@@ -109,6 +109,12 @@ def read_qc_table(path: Path) -> list[list[str]]:
 
 
 OLD_RESULT_LABEL = "旧结果"
+OVERVIEW_STATUS_TEXT = {
+    "success": "成功",
+    "failed": "失败",
+    "skipped": "跳过",
+    "not_run": "未运行",
+}
 
 
 def _summary_mtime(folder: Path) -> float:
@@ -158,6 +164,8 @@ def list_analysis_records(output_dir: Path | None) -> list[dict]:
                 "success": root_counts["success"],
                 "failed": root_counts["failed"],
                 "skipped": root_counts["skipped"],
+                "not_run": root_counts["not_run"],
+                "samples": _record_sample_count(root_counts),
                 "has_summary": True,
                 "mtime": _summary_mtime(output_dir),
             }
@@ -175,12 +183,65 @@ def list_analysis_records(output_dir: Path | None) -> list[dict]:
                 "success": counts["success"],
                 "failed": counts["failed"],
                 "skipped": counts["skipped"],
+                "not_run": counts["not_run"],
+                "samples": _record_sample_count(counts),
                 "has_summary": True,
                 "mtime": _summary_mtime(child),
             }
         )
     records.sort(key=lambda item: item["mtime"], reverse=True)
     return records
+
+
+def _record_sample_count(counts: dict[str, int]) -> int:
+    return counts["success"] + counts["failed"] + counts["skipped"] + counts["not_run"]
+
+
+def overview_totals(records: list[dict]) -> dict[str, int]:
+    return {
+        "batches": len(records),
+        "samples": sum(int(record.get("samples", 0)) for record in records),
+        "success": sum(int(record.get("success", 0)) for record in records),
+        "failed": sum(int(record.get("failed", 0)) for record in records),
+    }
+
+
+def default_overview_record(records: list[dict], current_batch_name: str) -> dict | None:
+    if not records:
+        return None
+    current = current_batch_name.strip()
+    if current:
+        for record in records:
+            if record["batch_name"] == current:
+                return record
+    return records[0]
+
+
+def overview_status_text(status: str) -> str:
+    return OVERVIEW_STATUS_TEXT.get(status, status)
+
+
+def read_overview_sample_rows(folder: Path) -> list[tuple[str, str, str]] | None:
+    csv_path = folder / "batch_summary.csv"
+    if not csv_path.is_file():
+        return None
+    rows = read_qc_table(csv_path)
+    if not rows:
+        return []
+    headers = rows[0]
+    try:
+        sample_index = headers.index("sample")
+        status_index = headers.index("status")
+        note_index = headers.index("note")
+    except ValueError:
+        return []
+    samples: list[tuple[str, str, str]] = []
+    for row in rows[1:]:
+        sample = row[sample_index] if sample_index < len(row) else ""
+        status = row[status_index] if status_index < len(row) else ""
+        note = row[note_index] if note_index < len(row) else ""
+        samples.append((sample, overview_status_text(status), note))
+    return samples
 
 
 def format_qc_display_row(headers: list[str], row: list[str]) -> list[str]:

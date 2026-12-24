@@ -3,9 +3,12 @@ import unittest
 from pathlib import Path
 
 from hiv_assemble.summary import (
+    default_overview_record,
     empty_qc,
     format_qc_display_row,
     list_analysis_records,
+    overview_totals,
+    read_overview_sample_rows,
     read_qc_table,
     write_batch_qc_summary,
     write_sample_summary,
@@ -123,7 +126,55 @@ class SummaryTests(unittest.TestCase):
             self.assertEqual(records["旧结果"]["skipped"], 2)
             self.assertEqual(records["batch1"]["success"], 1)
             self.assertEqual(records["batch1"]["failed"], 1)
+            self.assertEqual(records["batch1"]["samples"], 2)
             self.assertTrue(records["batch1"]["has_summary"])
+
+    def test_overview_totals_count_batches_samples_success_and_failed(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            first = root / "batch-a"
+            first.mkdir()
+            write_batch_qc_summary(
+                first / "batch_summary.csv",
+                [
+                    {"sample": "A", "status": "success", "note": "", **empty_qc()},
+                    {"sample": "B", "status": "failed", "note": "x", **empty_qc()},
+                    {"sample": "C", "status": "skipped", "note": "", **empty_qc()},
+                    {"sample": "D", "status": "pending", "note": "not run", **empty_qc()},
+                ],
+            )
+            second = root / "batch-b"
+            second.mkdir()
+            (second / "batch_summary.txt").write_text("only list\n", encoding="utf-8")
+            records = list_analysis_records(root)
+            totals = overview_totals(records)
+            self.assertEqual(totals, {"batches": 2, "samples": 4, "success": 1, "failed": 1})
+            chosen = default_overview_record(records, "batch-a")
+            self.assertEqual(chosen["batch_name"], "batch-a")
+            latest = default_overview_record(records, "")
+            self.assertEqual(latest["batch_name"], records[0]["batch_name"])
+            missing = default_overview_record(records, "missing")
+            self.assertEqual(missing["batch_name"], records[0]["batch_name"])
+
+    def test_overview_sample_rows_use_chinese_status_and_csv_order(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            folder = Path(tmp)
+            write_batch_qc_summary(
+                folder / "batch_summary.csv",
+                [
+                    {"sample": "S2", "status": "failed", "note": "核对失败", **empty_qc()},
+                    {"sample": "S1", "status": "success", "note": "", **empty_qc()},
+                    {"sample": "S3", "status": "pending", "note": "not run", **empty_qc()},
+                ],
+            )
+            self.assertEqual(
+                read_overview_sample_rows(folder),
+                [("S2", "失败", "核对失败"), ("S1", "成功", ""), ("S3", "未运行", "not run")],
+            )
+            empty = Path(tmp) / "txt-only"
+            empty.mkdir()
+            (empty / "batch_summary.txt").write_text("ok\n", encoding="utf-8")
+            self.assertIsNone(read_overview_sample_rows(empty))
 
 
 if __name__ == "__main__":

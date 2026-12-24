@@ -50,7 +50,15 @@ from hiv_assemble.paths import (
 from hiv_assemble.pipeline import run_batch
 from hiv_assemble.reads import validate_pair
 from hiv_assemble.runtime import detect_toolchain
-from hiv_assemble.summary import QC_COLUMNS, format_qc_display_row, list_analysis_records, read_qc_table
+from hiv_assemble.summary import (
+    QC_COLUMNS,
+    default_overview_record,
+    format_qc_display_row,
+    list_analysis_records,
+    overview_totals,
+    read_overview_sample_rows,
+    read_qc_table,
+)
 from hiv_assemble.primer_config import ensure_primer_config, load_primer_config, save_primer_config
 from hiv_assemble.settings import load_settings, save_analysis_params, save_settings
 from hiv_assemble.versions import (
@@ -127,6 +135,9 @@ QC_EMPTY_MISSING = "没有找到批次质控汇总文件。可打开输出目录
 LOG_EMPTY = "当前批次还没有 batch.log。"
 HISTORY_EMPTY = "当前输出目录还没有历史分析记录。"
 HISTORY_NEED_OUTPUT = "请先在系统设置中选择输出目录。"
+OVERVIEW_SAMPLE_EMPTY = "当前输出目录还没有历史分析记录。"
+OVERVIEW_SAMPLE_NEED_OUTPUT = "请先在系统设置中选择输出目录。"
+OVERVIEW_SAMPLE_NEED_SELECTION = "请先选择一条历史分析记录。"
 UNPAIRED_EMPTY = "没有无法配对文件。"
 AMBIGUOUS_EMPTY = "没有无法确定方向的文件。"
 UNSAVED_PARAMS = "分析参数尚未保存"
@@ -323,7 +334,15 @@ class App(_BaseTk):
         self.overview_samples_var = tk.StringVar(value="样本：尚未扫描")
         self.overview_pair_var = tk.StringVar(value="配对问题：无")
         self.overview_run_var = tk.StringVar(value="上次运行：尚无结果")
+        self.overview_stat_vars = {
+            "batches": tk.StringVar(value="—"),
+            "samples": tk.StringVar(value="—"),
+            "success": tk.StringVar(value="—"),
+            "failed": tk.StringVar(value="—"),
+        }
+        self.overview_selected_batch_var = tk.StringVar(value="")
         self.history_empty_var = tk.StringVar(value=HISTORY_NEED_OUTPUT)
+        self.overview_sample_empty_var = tk.StringVar(value=OVERVIEW_SAMPLE_NEED_OUTPUT)
         self.batch_progress_var = tk.StringVar(value="批次进度：尚未开始")
         self.sample_progress_var = tk.StringVar(value="当前样本：尚未开始")
         self.unpaired_var = tk.StringVar(value=UNPAIRED_EMPTY)
@@ -406,6 +425,7 @@ class App(_BaseTk):
         style.configure("Surface.TLabel", background=COLOR_SURFACE, foreground=COLOR_TEXT, font=self._font(12))
         style.configure("Title.TLabel", background=COLOR_BG, foreground=COLOR_TEXT, font=self._font(16, "bold"))
         style.configure("Section.TLabel", background=COLOR_SURFACE, foreground=COLOR_TEXT, font=self._font(13, "bold"))
+        style.configure("Stat.TLabel", background=COLOR_SURFACE, foreground=COLOR_TEXT, font=self._font(16, "bold"))
         style.configure("Status.TLabel", background=COLOR_BG, foreground=COLOR_TEXT, font=self._font(12, "bold"))
         style.configure("Error.TLabel", background=COLOR_BG, foreground=COLOR_DANGER, font=self._font(12, "bold"))
         style.configure("Ok.TLabel", background=COLOR_BG, foreground=COLOR_OK, font=self._font(12, "bold"))
@@ -523,6 +543,23 @@ class App(_BaseTk):
             ttk.Label(card, textvariable=var, style="Surface.TLabel", wraplength=900).pack(
                 anchor="w", pady=SPACE_XS
             )
+        stats = ttk.Frame(card, style="Surface.TFrame")
+        stats.pack(fill="x", pady=(SPACE_MD, 0))
+        for index, (key, title) in enumerate(
+            (("batches", "批次"), ("samples", "样本"), ("success", "成功"), ("failed", "失败"))
+        ):
+            cell = tk.Frame(
+                stats,
+                bg=COLOR_SURFACE,
+                highlightbackground=COLOR_LINE,
+                highlightthickness=1,
+                padx=SPACE_MD,
+                pady=SPACE_SM,
+            )
+            cell.grid(row=0, column=index, sticky="nsew", padx=(0 if index == 0 else SPACE_SM, 0))
+            ttk.Label(cell, text=title, style="Hint.TLabel").pack(anchor="w")
+            ttk.Label(cell, textvariable=self.overview_stat_vars[key], style="Stat.TLabel").pack(anchor="w")
+            stats.columnconfigure(index, weight=1)
         ttk.Label(card, text="历史分析记录", style="Section.TLabel").pack(anchor="w", pady=(SPACE_MD, SPACE_XS))
         history_wrap = ttk.Frame(card, style="Surface.TFrame")
         history_wrap.pack(fill="x")
@@ -543,9 +580,34 @@ class App(_BaseTk):
         self.history_table.pack(side="left", fill="both", expand=True)
         history_scroll.pack(side="right", fill="y")
         self.history_table.bind("<Double-1>", lambda _event: self._open_history_record())
+        self.history_table.bind("<<TreeviewSelect>>", lambda _event: self._refresh_overview_samples())
         self._history_batch_names: dict[str, str] = {}
         self.history_empty_label = ttk.Label(card, textvariable=self.history_empty_var, style="Hint.TLabel")
         self.history_empty_label.pack(anchor="w", pady=(SPACE_SM, 0))
+        ttk.Label(card, text="所选批次的样本情况", style="Section.TLabel").pack(anchor="w", pady=(SPACE_MD, SPACE_XS))
+        ttk.Label(card, textvariable=self.overview_selected_batch_var, style="Hint.TLabel").pack(anchor="w")
+        sample_wrap = ttk.Frame(card, style="Surface.TFrame")
+        sample_wrap.pack(fill="x", pady=(SPACE_XS, 0))
+        sample_columns = ("sample", "status", "note")
+        self.overview_sample_table = ttk.Treeview(sample_wrap, columns=sample_columns, show="headings", height=8)
+        self.overview_sample_table.heading("sample", text="样本名")
+        self.overview_sample_table.heading("status", text="状态")
+        self.overview_sample_table.heading("note", text="说明")
+        self.overview_sample_table.column("sample", width=160, stretch=False, anchor="w")
+        self.overview_sample_table.column("status", width=80, stretch=False, anchor="center")
+        self.overview_sample_table.column("note", width=420, stretch=True, anchor="w")
+        self.overview_sample_table.tag_configure("failed", foreground=COLOR_DANGER)
+        self.overview_sample_table.tag_configure("success", foreground=COLOR_OK)
+        self.overview_sample_table.tag_configure("skipped", foreground=COLOR_WARN)
+        self.overview_sample_table.tag_configure("not_run", foreground=COLOR_MUTED)
+        sample_scroll = ttk.Scrollbar(sample_wrap, orient="vertical", command=self.overview_sample_table.yview)
+        self.overview_sample_table.configure(yscrollcommand=sample_scroll.set)
+        self.overview_sample_table.pack(side="left", fill="both", expand=True)
+        sample_scroll.pack(side="right", fill="y")
+        self.overview_sample_empty_label = ttk.Label(
+            card, textvariable=self.overview_sample_empty_var, style="Hint.TLabel"
+        )
+        self.overview_sample_empty_label.pack(anchor="w", pady=(SPACE_SM, 0))
         actions = ttk.Frame(card, style="Surface.TFrame")
         actions.pack(fill="x", pady=(SPACE_MD, 0))
         ttk.Button(actions, text="查看结果", command=self._open_history_record).pack(side="left")
@@ -1050,11 +1112,19 @@ class App(_BaseTk):
         self._history_batch_names = {}
         raw = self.output_var.get().strip()
         if not raw:
+            for var in self.overview_stat_vars.values():
+                var.set("—")
             self.history_empty_var.set(HISTORY_NEED_OUTPUT)
             self.history_empty_label.pack(anchor="w", pady=(SPACE_SM, 0))
+            self._refresh_overview_samples()
             return
         records = list_analysis_records(Path(raw))
+        totals = overview_totals(records)
+        for key, var in self.overview_stat_vars.items():
+            var.set(str(totals[key]))
         current = self.batch_name_var.get().strip()
+        selected = default_overview_record(records, current)
+        selected_item = ""
         for record in records:
             item = self.history_table.insert(
                 "",
@@ -1068,13 +1138,56 @@ class App(_BaseTk):
                 ),
             )
             self._history_batch_names[item] = record["batch_name"]
-            if record["batch_name"] == current:
-                self.history_table.selection_set(item)
+            if selected is not None and record["batch_name"] == selected["batch_name"]:
+                selected_item = item
+        if selected_item:
+            self.history_table.selection_set(selected_item)
         if records:
             self.history_empty_label.pack_forget()
         else:
             self.history_empty_var.set(HISTORY_EMPTY)
             self.history_empty_label.pack(anchor="w", pady=(SPACE_SM, 0))
+        self._refresh_overview_samples()
+
+    def _refresh_overview_samples(self) -> None:
+        for row in self.overview_sample_table.get_children():
+            self.overview_sample_table.delete(row)
+        raw = self.output_var.get().strip()
+        if not raw:
+            self.overview_selected_batch_var.set("")
+            self.overview_sample_empty_var.set(OVERVIEW_SAMPLE_NEED_OUTPUT)
+            self.overview_sample_empty_label.pack(anchor="w", pady=(SPACE_SM, 0))
+            return
+        records = list_analysis_records(Path(raw))
+        if not records:
+            self.overview_selected_batch_var.set("")
+            self.overview_sample_empty_var.set(OVERVIEW_SAMPLE_EMPTY)
+            self.overview_sample_empty_label.pack(anchor="w", pady=(SPACE_SM, 0))
+            return
+        selection = self.history_table.selection()
+        if not selection:
+            self.overview_selected_batch_var.set("")
+            self.overview_sample_empty_var.set(OVERVIEW_SAMPLE_NEED_SELECTION)
+            self.overview_sample_empty_label.pack(anchor="w", pady=(SPACE_SM, 0))
+            return
+        batch_name = self._history_batch_names.get(selection[0], "")
+        label = next((record["label"] for record in records if record["batch_name"] == batch_name), batch_name)
+        self.overview_selected_batch_var.set(label)
+        folder = Path(raw) if not batch_name else Path(raw) / batch_name
+        rows = read_overview_sample_rows(folder)
+        if rows is None:
+            self.overview_sample_empty_var.set(QC_EMPTY_MISSING)
+            self.overview_sample_empty_label.pack(anchor="w", pady=(SPACE_SM, 0))
+            return
+        status_tags = {"成功": "success", "失败": "failed", "跳过": "skipped", "未运行": "not_run"}
+        for sample, status, note in rows:
+            tag = status_tags.get(status, "")
+            self.overview_sample_table.insert("", "end", values=(sample, status, note), tags=(tag,) if tag else ())
+        if rows:
+            self.overview_sample_empty_label.pack_forget()
+        else:
+            self.overview_sample_empty_var.set("质控汇总是空的。可打开输出目录核对 batch_summary.csv。")
+            self.overview_sample_empty_label.pack(anchor="w", pady=(SPACE_SM, 0))
 
     def _open_history_record(self) -> None:
         if self._batch_running:
