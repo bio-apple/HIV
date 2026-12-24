@@ -5,6 +5,7 @@ import os
 from pathlib import Path
 
 from hiv_assemble import APP_NAME
+from hiv_assemble.options import AnalysisOptions
 
 
 def settings_path() -> Path:
@@ -29,6 +30,26 @@ def load_settings() -> dict:
         return {}
 
 
+def save_analysis_params(options: AnalysisOptions) -> None:
+    payload = load_settings()
+    payload.update(
+        {
+            "max_unique": options.max_unique,
+            "min_cluster_count": options.min_cluster_count,
+            "flash_min_overlap": options.flash_min_overlap,
+            "flash_max_mismatch": options.flash_max_mismatch,
+            "cap3_overlap": options.cap3_overlap,
+            "cap3_identity": options.cap3_identity,
+            "forward_primer": options.forward_primer,
+            "reverse_primer": options.reverse_primer,
+            "primer_pairs": [
+                {"forward": pair.forward, "reverse": pair.reverse, "group": pair.group} for pair in options.primer_pairs
+            ],
+        }
+    )
+    settings_path().write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
+
+
 def save_settings(
     input_dir: str,
     output_dir: str,
@@ -49,6 +70,8 @@ def save_settings(
         "cap3_identity": options.cap3_identity,
         "forward_primer": options.forward_primer,
         "reverse_primer": options.reverse_primer,
-        "primer_pairs": [{"forward": forward, "reverse": reverse} for forward, reverse in options.primer_pairs],
+        "primer_pairs": [
+            {"forward": pair.forward, "reverse": pair.reverse, "group": pair.group} for pair in options.primer_pairs
+        ],
     }
     settings_path().write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")

@@ -7,7 +7,7 @@ from pathlib import Path
 from hiv_assemble.errors import BatchError
 from hiv_assemble.cutadapt import run_cutadapt
 from hiv_assemble.options import AnalysisOptions, format_parameters
-from hiv_assemble.primers import reverse_complement_primer, validate_primer_pairs, validate_primers
+from hiv_assemble.primers import PrimerPair, reverse_complement_primer, validate_primer_pairs, validate_primers
 from hiv_assemble.runtime import Toolchain
 
 CUTADAPT = Path("/Users/yfan/Desktop/bio-apple/HIV/tools/cutadapt")
@@ -30,17 +30,20 @@ class PrimerTests(unittest.TestCase):
     def test_validate_requires_both_primers(self):
         with self.assertRaises(BatchError):
             validate_primers(FORWARD, "")
-        self.assertEqual(validate_primer_pairs([("", ""), (FORWARD, REVERSE)]), [(FORWARD, REVERSE)])
+        self.assertEqual(
+            validate_primer_pairs([PrimerPair("", "", "CAP"), PrimerPair(FORWARD, REVERSE, "CAP")]),
+            [PrimerPair(FORWARD, REVERSE, "CAP")],
+        )
         with self.assertRaises(BatchError) as caught:
-            validate_primer_pairs([(FORWARD, REVERSE), (FORWARD, "")])
+            validate_primer_pairs([PrimerPair(FORWARD, REVERSE, "CAP"), PrimerPair(FORWARD, "", "NCAP")])
         self.assertIn("第 2 对", str(caught.exception))
-        options = AnalysisOptions(forward_primer=" ggaa gcttcc ", reverse_primer=REVERSE)
+        options = AnalysisOptions(primer_pairs=[PrimerPair(" ggaa gcttcc ", REVERSE, "cap")])
         options.validate()
-        self.assertEqual(options.forward_primer, FORWARD)
+        self.assertEqual(options.primer_pairs, [PrimerPair(FORWARD, REVERSE, "CAP")])
         self.assertTrue(options.trim_primers())
         text = format_parameters(options)
-        self.assertIn(f"正向引物: {FORWARD}", text)
-        self.assertIn(f"反向引物: {REVERSE}", text)
+        self.assertIn(f"第1对 CAP 正向引物: {FORWARD}", text)
+        self.assertIn(f"第1对 CAP 反向引物: {REVERSE}", text)
         self.assertIn("引物: 跳过去引物", format_parameters(AnalysisOptions()))
 
     def test_reverse_complement_supports_iupac(self):
@@ -69,10 +72,12 @@ class PrimerTests(unittest.TestCase):
                 fastp_command=["fastp"],
                 cutadapt_command=[str(CUTADAPT)],
             )
-            out1, out2, kept, dropped = run_cutadapt(
-                tools, "S1", r1, r2, folder, [(FORWARD, REVERSE)], None
+            outputs = run_cutadapt(
+                tools, "S1", r1, r2, folder, [PrimerPair(FORWARD, REVERSE, "CAP")], None
             )
-            self.assertEqual((kept, dropped), (1, 1))
+            out1, out2, kept = outputs["CAP"]
+            self.assertEqual(kept, 1)
+            self.assertEqual(outputs["NCAP"][2], 0)
             self.assertTrue(out2.exists())
             with gzip.open(out1, "rt", encoding="ascii") as handle:
                 text = handle.read()
@@ -81,6 +86,7 @@ class PrimerTests(unittest.TestCase):
             self.assertIn(INSERT, text)
             report = json.loads((folder / "S1.cutadapt.json").read_text(encoding="utf-8"))
             self.assertEqual(report["read_counts"]["output"], 1)
+            self.assertEqual(report["cap_kept_pairs"], 1)
 
     @unittest.skipUnless(CUTADAPT.exists(), "local cutadapt is required")
     def test_cutadapt_keeps_pairs_matching_any_primer_pair(self):
@@ -116,21 +122,25 @@ class PrimerTests(unittest.TestCase):
                 fastp_command=["fastp"],
                 cutadapt_command=[str(CUTADAPT)],
             )
-            out1, _out2, kept, dropped = run_cutadapt(
+            outputs = run_cutadapt(
                 tools,
                 "S1",
                 r1,
                 r2,
                 folder,
-                [(FORWARD, REVERSE), (forward2, reverse2)],
+                [PrimerPair(FORWARD, REVERSE, "CAP"), PrimerPair(forward2, reverse2, "NCAP")],
                 None,
             )
-            self.assertEqual((kept, dropped), (2, 1))
-            with gzip.open(out1, "rt", encoding="ascii") as handle:
-                text = handle.read()
-            self.assertIn("@pair1/1", text)
-            self.assertIn("@pair2/1", text)
-            self.assertNotIn("@drop/1", text)
+            self.assertEqual(outputs["CAP"][2], 1)
+            self.assertEqual(outputs["NCAP"][2], 1)
+            with gzip.open(outputs["CAP"][0], "rt", encoding="ascii") as handle:
+                cap_text = handle.read()
+            with gzip.open(outputs["NCAP"][0], "rt", encoding="ascii") as handle:
+                ncap_text = handle.read()
+            self.assertIn("@pair1/1", cap_text)
+            self.assertIn("@pair2/1", ncap_text)
+            self.assertNotIn("@drop/1", cap_text)
+            self.assertTrue((folder / "S1.ncap.primer_R1.fastq.gz").exists())
             report = json.loads((folder / "S1.cutadapt.json").read_text(encoding="utf-8"))
             self.assertEqual(report["read_counts"]["output"], 2)
             self.assertEqual(len(report["primer_pairs"]), 2)
@@ -169,9 +179,12 @@ class PrimerTests(unittest.TestCase):
                 fastp_command=["fastp"],
                 cutadapt_command=[str(CUTADAPT)],
             )
-            out1, _out2, kept, dropped = run_cutadapt(
-                tools, "S1", r1, r2, folder, [(forward, reverse)], None
+            outputs = run_cutadapt(
+                tools, "S1", r1, r2, folder, [PrimerPair(forward, reverse, "CAP")], None
             )
+            out1 = outputs["CAP"][0]
+            kept = outputs["CAP"][2]
+            dropped = 3 - kept
             self.assertEqual((kept, dropped), (2, 1))
             with gzip.open(out1, "rt", encoding="ascii") as handle:
                 text = handle.read()

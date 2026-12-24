@@ -271,7 +271,7 @@ class PipelineTests(unittest.TestCase):
                 out,
                 toolchain=self.toolchain(),
                 options=AnalysisOptions(
-                    forward_primer=forward, reverse_primer=reverse, min_cluster_count=1
+                    primer_pairs=[(forward, reverse, "CAP")], min_cluster_count=1
                 ),
             )
             primer_r1 = out / "P1" / "P1.primer_R1.fastq.gz"
@@ -279,14 +279,53 @@ class PipelineTests(unittest.TestCase):
             self.assertTrue((out / "P1" / "primer.log").exists())
             self.assertTrue((out / "P1" / "cutadapt.log").exists())
             self.assertTrue((out / "P1" / "P1.cutadapt.json").exists())
-            self.assertIn("去引物后 read pairs 1", summary)
+            self.assertIn("去引物后 CAP read pairs 1", summary)
             primer_row = _read_csv(out / "P1" / "sample_summary.csv")[0]
-            self.assertEqual(primer_row["primer_kept_pairs"], "1")
+            self.assertEqual(primer_row["cap_primer_kept_pairs"], "1")
+            self.assertEqual(primer_row["ncap_primer_kept_pairs"], "0")
             self.assertEqual(primer_row["status"], "success")
             log = (out / "P1" / "primer.log").read_text(encoding="utf-8")
             self.assertIn("tool cutadapt", log)
-            self.assertIn("kept_pairs 1", log)
+            self.assertIn("cap_kept_pairs 1", log)
+            self.assertIn("ncap_kept_pairs 0", log)
             self.assertIn("dropped_pairs 1", log)
+
+    @unittest.skipUnless(CUTADAPT.exists(), "local cutadapt is required")
+    def test_ncap_primers_skip_cap3(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            inp = root / "in"
+            out = root / "out"
+            inp.mkdir()
+            forward = "GGAAGCTTCC"
+            reverse = "CCTTAATTGG"
+            insert = _fragment()
+            left = forward + insert
+            right = reverse + _revcomp(insert)
+            (inp / "N1_R1.fastq").write_text(
+                f"@N1/1\n{left}\n+\n{'I'*len(left)}\n",
+                encoding="ascii",
+            )
+            (inp / "N1_R2.fastq").write_text(
+                f"@N1/2\n{right}\n+\n{'I'*len(right)}\n",
+                encoding="ascii",
+            )
+            run_batch(
+                inp,
+                out,
+                toolchain=self.toolchain(),
+                options=AnalysisOptions(
+                    primer_pairs=[(forward, reverse, "NCAP")], min_cluster_count=1
+                ),
+            )
+            sample_dir = out / "N1"
+            self.assertTrue((sample_dir / "N1.ncap.fasta").exists())
+            self.assertTrue((sample_dir / "N1.ncap.primer_R1.fastq.gz").exists())
+            self.assertFalse((sample_dir / "N1.contigs.fasta").exists())
+            row = _read_csv(sample_dir / "sample_summary.csv")[0]
+            self.assertEqual(row["ncap_primer_kept_pairs"], "1")
+            self.assertEqual(row["contigs"], "")
+            self.assertEqual(row["status"], "success")
 
     def test_default_count_filter_fails_when_no_cluster_reaches_ten(self):
         with tempfile.TemporaryDirectory() as tmp:

@@ -6,7 +6,7 @@ import shutil
 from pathlib import Path
 
 from hiv_assemble.errors import SampleError
-from hiv_assemble.primers import reverse_complement_primer
+from hiv_assemble.primers import PrimerPair, reverse_complement_primer
 from hiv_assemble.reads import iter_fastq, read_id_key
 from hiv_assemble.runtime import (
     Toolchain,
@@ -24,37 +24,22 @@ def run_cutadapt(
     r1: Path,
     r2: Path,
     sample_dir: Path,
-    primer_pairs: list[tuple[str, str]],
+    primer_pairs: list[PrimerPair],
     cancel_event,
-) -> tuple[Path, Path, int, int]:
+) -> dict[str, tuple[Path, Path, int]]:
     if not toolchain.cutadapt_command:
         raise SampleError("未找到 cutadapt")
     if not primer_pairs:
         raise SampleError("去引物需要至少一对引物")
-    out_r1 = sample_dir / f"{sample_name}.primer_R1.fastq.gz"
-    out_r2 = sample_dir / f"{sample_name}.primer_R2.fastq.gz"
-    report = sample_dir / f"{sample_name}.cutadapt.json"
-    if len(primer_pairs) == 1:
-        kept, dropped = _run_cutadapt_pair(
-            toolchain,
-            r1,
-            r2,
-            out_r1,
-            out_r2,
-            report,
-            sample_dir / "cutadapt.log",
-            primer_pairs[0],
-            cancel_event,
-            sample_dir,
-        )
-        return out_r1, out_r2, kept, dropped
 
     temp_dir = sample_dir / "primer_pairs"
     if temp_dir.exists():
         shutil.rmtree(temp_dir)
     temp_dir.mkdir(parents=True, exist_ok=True)
-    kept_r1: dict[str, tuple[str, str, str]] = {}
-    kept_r2: dict[str, tuple[str, str, str]] = {}
+    kept = {
+        "CAP": ({}, {}),
+        "NCAP": ({}, {}),
+    }
     pair_stats: list[dict[str, int | str]] = []
     log_chunks: list[str] = []
     input_pairs = 0
@@ -66,7 +51,7 @@ def run_cutadapt(
             pair_r2 = pair_dir / f"{sample_name}.primer_R2.fastq.gz"
             pair_json = pair_dir / f"{sample_name}.cutadapt.json"
             pair_log = pair_dir / "cutadapt.log"
-            kept, dropped = _run_cutadapt_pair(
+            pair_kept, pair_dropped = _run_cutadapt_pair(
                 toolchain,
                 r1,
                 r2,
@@ -74,43 +59,51 @@ def run_cutadapt(
                 pair_r2,
                 pair_json,
                 pair_log,
-                pair,
+                (pair.forward, pair.reverse),
                 cancel_event,
                 pair_dir,
             )
-            input_pairs = kept + dropped
+            input_pairs = pair_kept + pair_dropped
+            kept_r1, kept_r2 = kept[pair.group]
+            before = len(kept_r1)
+            _collect_trimmed_pairs(pair_r1, pair_r2, kept_r1, kept_r2, kept)
+            assigned = len(kept_r1) - before
             pair_stats.append(
                 {
                     "pair": index,
-                    "forward": pair[0],
-                    "reverse": pair[1],
-                    "kept": kept,
-                    "dropped": dropped,
+                    "group": pair.group,
+                    "forward": pair.forward,
+                    "reverse": pair.reverse,
+                    "kept": assigned,
+                    "dropped": pair_dropped,
                 }
             )
-            log_chunks.append(f"===== pair {index} =====\n" + pair_log.read_text(encoding="utf-8", errors="replace"))
-            _collect_trimmed_pairs(pair_r1, pair_r2, kept_r1, kept_r2)
-        _write_fastq(out_r1, kept_r1)
-        _write_fastq(out_r2, kept_r2)
-        kept_pairs = len(kept_r1)
-        report.write_text(
-            json.dumps(
-                {
-                    "read_counts": {"input": input_pairs, "output": kept_pairs},
-                    "primer_pairs": pair_stats,
-                },
-                ensure_ascii=False,
-                indent=2,
+            log_chunks.append(
+                f"===== pair {index} {pair.group} =====\n" + pair_log.read_text(encoding="utf-8", errors="replace")
             )
-            + "\n",
+        outputs: dict[str, tuple[Path, Path, int]] = {}
+        for group, (kept_r1, kept_r2) in kept.items():
+            prefix = sample_name if group == "CAP" else f"{sample_name}.ncap"
+            out_r1 = sample_dir / f"{prefix}.primer_R1.fastq.gz"
+            out_r2 = sample_dir / f"{prefix}.primer_R2.fastq.gz"
+            _write_fastq(out_r1, kept_r1)
+            _write_fastq(out_r2, kept_r2)
+            outputs[group] = (out_r1, out_r2, len(kept_r1))
+        kept_pairs = outputs["CAP"][2] + outputs["NCAP"][2]
+        report = {
+            "read_counts": {"input": input_pairs, "output": kept_pairs},
+            "cap_kept_pairs": outputs["CAP"][2],
+            "ncap_kept_pairs": outputs["NCAP"][2],
+            "primer_pairs": pair_stats,
+        }
+        (sample_dir / f"{sample_name}.cutadapt.json").write_text(
+            json.dumps(report, ensure_ascii=False, indent=2) + "\n",
             encoding="utf-8",
         )
         (sample_dir / "cutadapt.log").write_text("\n".join(log_chunks), encoding="utf-8")
     finally:
         shutil.rmtree(temp_dir, ignore_errors=True)
-    if not out_r1.exists() or not out_r2.exists() or not report.exists():
-        raise SampleError("cutadapt 未生成去引物 reads 或 JSON 报告")
-    return out_r1, out_r2, kept_pairs, input_pairs - kept_pairs
+    return outputs
 
 
 def _run_cutadapt_pair(
@@ -167,19 +160,24 @@ def _collect_trimmed_pairs(
     r2: Path,
     kept_r1: dict[str, tuple[str, str, str]],
     kept_r2: dict[str, tuple[str, str, str]],
+    all_kept: dict[str, tuple[dict, dict]],
 ) -> None:
     left = list(iter_fastq(r1))
     right = list(iter_fastq(r2))
     if len(left) != len(right):
         raise SampleError("去引物后的 R1 和 R2 条数不一致")
+    claimed = set()
+    for group_r1, _group_r2 in all_kept.values():
+        claimed.update(group_r1)
     for rec1, rec2 in zip(left, right):
         key = read_id_key(rec1[0])
         if key != read_id_key(rec2[0]):
             raise SampleError("去引物后的 R1 和 R2 reads 标识不一致")
-        if key in kept_r1:
+        if key in claimed:
             continue
         kept_r1[key] = rec1
         kept_r2[key] = rec2
+        claimed.add(key)
 
 
 def _write_fastq(path: Path, records: dict[str, tuple[str, str, str]]) -> None:

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 import shutil
 from pathlib import Path
 
@@ -185,11 +186,10 @@ def _run_sample(sample, sample_dir, options, tools, progress, cancel_event, inde
     )
     _record_warnings(qc, warnings, logger)
 
-    merge_r1, merge_r2 = clean_r1, clean_r2
     primer_note = ""
     if options.trim_primers():
         _report(progress, sample.name, "去引物", index, total, runtime)
-        merge_r1, merge_r2, kept, dropped = run_cutadapt(
+        outputs = run_cutadapt(
             tools,
             sample.name,
             clean_r1,
@@ -198,77 +198,189 @@ def _run_sample(sample, sample_dir, options, tools, progress, cancel_event, inde
             options.primer_pairs,
             cancel_event,
         )
-        qc["primer_pairs"] = kept
+        cap_r1, cap_r2, cap_kept = outputs["CAP"]
+        ncap_r1, ncap_r2, ncap_kept = outputs["NCAP"]
+        qc["cap_primer_pairs"] = cap_kept
+        qc["ncap_primer_pairs"] = ncap_kept
+        report = json.loads((sample_dir / f"{sample.name}.cutadapt.json").read_text(encoding="utf-8"))
+        dropped = int(report["read_counts"]["input"]) - cap_kept - ncap_kept
         pair_lines = "".join(
-            f"pair{index} forward {forward} reverse {reverse}\n"
-            for index, (forward, reverse) in enumerate(options.primer_pairs, start=1)
+            f"pair{pair_index} {pair.group} forward {pair.forward} reverse {pair.reverse}\n"
+            for pair_index, pair in enumerate(options.primer_pairs, start=1)
         )
         (sample_dir / "primer.log").write_text(
             (
                 f"tool cutadapt\n"
                 f"pairs {len(options.primer_pairs)}\n"
                 f"{pair_lines}"
-                f"kept_pairs {kept}\n"
+                f"cap_kept_pairs {cap_kept}\n"
+                f"ncap_kept_pairs {ncap_kept}\n"
                 f"dropped_pairs {dropped}\n"
             ),
             encoding="utf-8",
         )
-        logger.info("样本 %s 去引物后保留 %s 对，丢掉 %s 对", sample.name, kept, dropped)
-        if kept == 0:
-            raise SampleError(f"样本 {sample.name} 在去引物后没有剩余 reads")
-        _count, warnings = validate_pair(
-            merge_r1,
-            merge_r2,
-            sample_name=sample.name,
-            after_qc=True,
-            mode=options.header_validation,
-            sample_size=options.header_sample_size,
-            cancel_event=cancel_event,
+        logger.info(
+            "样本 %s 去引物后 CAP 保留 %s 对，NCAP 保留 %s 对，丢掉 %s 对",
+            sample.name,
+            cap_kept,
+            ncap_kept,
+            dropped,
         )
-        _record_warnings(qc, warnings, logger)
-        primer_note = f"，去引物后 read pairs {kept}"
+        if cap_kept + ncap_kept == 0:
+            raise SampleError(f"样本 {sample.name} 在去引物后没有剩余 reads")
+        primer_note = f"，去引物后 CAP read pairs {cap_kept}，NCAP read pairs {ncap_kept}"
+        failures: list[str] = []
+        if cap_kept:
+            _validate_trimmed_pair(sample.name, cap_r1, cap_r2, options, cancel_event, qc, logger)
+            try:
+                _assemble_group(
+                    sample.name,
+                    sample_dir,
+                    cap_r1,
+                    cap_r2,
+                    options,
+                    tools,
+                    progress,
+                    cancel_event,
+                    index,
+                    total,
+                    runtime,
+                    qc,
+                    group="CAP",
+                )
+            except SampleError as exc:
+                failures.append(f"CAP：{exc}")
+        else:
+            _report(progress, sample.name, "CAP：跳过", index, total, runtime)
+        if ncap_kept:
+            _validate_trimmed_pair(sample.name, ncap_r1, ncap_r2, options, cancel_event, qc, logger)
+            try:
+                _assemble_group(
+                    sample.name,
+                    sample_dir,
+                    ncap_r1,
+                    ncap_r2,
+                    options,
+                    tools,
+                    progress,
+                    cancel_event,
+                    index,
+                    total,
+                    runtime,
+                    qc,
+                    group="NCAP",
+                )
+            except SampleError as exc:
+                failures.append(f"NCAP：{exc}")
+        else:
+            _report(progress, sample.name, "NCAP：跳过", index, total, runtime)
+        if failures:
+            raise SampleError("；".join(failures))
+        return f"过滤前 reads {before}，过滤后 reads {after}{primer_note}"
 
-    _report(progress, sample.name, "FLASH 合并", index, total, runtime)
-    merged_fastq = run_flash(tools, merge_r1, merge_r2, sample_dir, cancel_event, options)
+    _assemble_group(
+        sample.name,
+        sample_dir,
+        clean_r1,
+        clean_r2,
+        options,
+        tools,
+        progress,
+        cancel_event,
+        index,
+        total,
+        runtime,
+        qc,
+        group="",
+    )
+    return f"过滤前 reads {before}，过滤后 reads {after}{primer_note}"
+
+
+def _validate_trimmed_pair(sample_name, r1, r2, options, cancel_event, qc, logger) -> None:
+    _count, warnings = validate_pair(
+        r1,
+        r2,
+        sample_name=sample_name,
+        after_qc=True,
+        mode=options.header_validation,
+        sample_size=options.header_sample_size,
+        cancel_event=cancel_event,
+    )
+    _record_warnings(qc, warnings, logger)
+
+
+def _step_name(group: str, name: str) -> str:
+    return f"{group}：{name}" if group else name
+
+
+def _assemble_group(
+    sample_name,
+    sample_dir,
+    merge_r1,
+    merge_r2,
+    options,
+    tools,
+    progress,
+    cancel_event,
+    index,
+    total,
+    runtime,
+    qc,
+    group: str,
+) -> None:
+    prefix = "" if group != "NCAP" else "ncap"
+    flash_stem = "flash" if group != "NCAP" else "flash.ncap"
+    merged_name = "merged.fasta" if group != "NCAP" else "merged.ncap.fasta"
+    long_name = "merged.long.fasta" if group != "NCAP" else "merged.ncap.long.fasta"
+    cdhit_stem = "cd-hit-est" if group != "NCAP" else "cd-hit-est.ncap"
+    filtered_name = "cap3_input.fasta" if group != "NCAP" else f"{sample_name}.ncap.fasta"
+    merged_key = "merged" if not group else ("cap_merged" if group == "CAP" else "ncap_merged")
+    unique_key = "unique" if not group else ("cap_unique" if group == "CAP" else "ncap_unique")
+    filtered_key = "filtered" if not group else ("cap_filtered" if group == "CAP" else "ncap_filtered")
+
+    _report(progress, sample_name, _step_name(group, "FLASH 合并"), index, total, runtime)
+    merged_fastq = run_flash(tools, merge_r1, merge_r2, sample_dir, cancel_event, options, output_stem=flash_stem)
     sequences = fastq_to_fasta_sequences(merged_fastq)
-    qc["merged"] = len(sequences)
+    qc[merged_key] = len(sequences)
     if not sequences:
         raise SampleError("FLASH 没有合并出任何 reads")
 
-    merged_fasta = sample_dir / "merged.fasta"
+    merged_fasta = sample_dir / merged_name
     write_fasta(merged_fasta, [(f"merged{i}", seq) for i, seq in enumerate(sequences, start=1)])
-    _report(progress, sample.name, "去掉短于 500 bp 的合并 reads", index, total, runtime)
+    _report(progress, sample_name, _step_name(group, "去掉短于 500 bp 的合并 reads"), index, total, runtime)
     kept = [(f"merged{i}", seq) for i, seq in enumerate(sequences, start=1) if len(seq) >= MERGED_MIN_LENGTH]
     if not kept:
         raise SampleError(f"去掉短于 {MERGED_MIN_LENGTH} bp 的序列后没有剩余合并 reads")
-    cdhit_fasta = sample_dir / "merged.long.fasta"
+    cdhit_fasta = sample_dir / long_name
     write_fasta(cdhit_fasta, kept)
 
-    _report(progress, sample.name, "去冗余", index, total, runtime)
-    unique_fasta = run_cdhit_est(tools, cdhit_fasta, sample_dir, cancel_event)
+    _report(progress, sample_name, _step_name(group, "去冗余"), index, total, runtime)
+    unique_fasta = run_cdhit_est(tools, cdhit_fasta, sample_dir, cancel_event, output_stem=cdhit_stem)
     records = read_fasta_records(unique_fasta)
-    qc["unique"] = len(records)
+    qc[unique_key] = len(records)
     if not records:
         raise SampleError("cd-hit-est 没有留下任何序列")
 
-    _report(progress, sample.name, "筛选代表序列", index, total, runtime)
-    cap3_input = sample_dir / "cap3_input.fasta"
+    _report(progress, sample_name, _step_name(group, "筛选代表序列"), index, total, runtime)
+    filtered_path = sample_dir / filtered_name
     records = write_cap3_input(
         unique_fasta,
-        sample_dir / "cd-hit-est.fasta.clstr",
-        cap3_input,
+        sample_dir / f"{cdhit_stem}.fasta.clstr",
+        filtered_path,
         options.min_cluster_count,
     )
-    qc["filtered"] = len(records)
+    qc[filtered_key] = len(records)
     if not records:
         raise SampleError(f"没有代表序列达到 cluster 最小计数 {options.min_cluster_count}")
     if len(records) > options.max_unique:
         raise SampleError(
             f"筛选后序列条数为 {len(records)}，超过上限 {options.max_unique}"
         )
+    if group == "NCAP":
+        return
 
-    _report(progress, sample.name, "CAP3 组装", index, total, runtime)
-    cap3_contigs = run_cap3(tools, cap3_input, sample_dir, cancel_event, options)
+    _report(progress, sample_name, _step_name(group, "CAP3 组装"), index, total, runtime)
+    cap3_contigs = run_cap3(tools, filtered_path, sample_dir, cancel_event, options)
     records = read_fasta_records(cap3_contigs)
     if not records:
         qc["contigs"] = 0
@@ -276,11 +388,10 @@ def _run_sample(sample, sample_dir, options, tools, progress, cancel_event, inde
     records = annotate_contig_counts(
         cap3_contigs,
         sample_dir / "cap3_input.fasta.cap.ace",
-        cap3_input,
+        filtered_path,
     )
-    write_fasta(sample_dir / f"{sample.name}.contigs.fasta", records)
+    write_fasta(sample_dir / f"{sample_name}.contigs.fasta", records)
     qc["contigs"] = len(records)
-    return f"过滤前 reads {before}，过滤后 reads {after}{primer_note}"
 
 
 def _prepare_sample_reads(sample, sample_dir, options, cancel_event, qc, logger) -> tuple[Path, Path]:

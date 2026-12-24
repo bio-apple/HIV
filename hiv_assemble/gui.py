@@ -52,8 +52,7 @@ from hiv_assemble.reads import validate_pair
 from hiv_assemble.runtime import detect_toolchain
 from hiv_assemble.summary import QC_COLUMNS, format_qc_display_row, list_analysis_records, read_qc_table
 from hiv_assemble.primer_config import ensure_primer_config, load_primer_config, save_primer_config
-from hiv_assemble.primers import validate_primer_pairs
-from hiv_assemble.settings import load_settings, save_settings
+from hiv_assemble.settings import load_settings, save_analysis_params, save_settings
 from hiv_assemble.versions import (
     CAP3_IDENTITY,
     CAP3_OVERLAP,
@@ -69,8 +68,8 @@ from hiv_assemble.versions import (
 
 ABOUT_TEXT = f"""HIVAmpliconAssemble
 
-用途：对 HIV 扩增子 Illumina 双端 reads 依次做 fastp 质控、cutadapt 引物切除、FLASH 双端合并、cd-hit-est 去冗余和 CAP3 组装，输出 contig FASTA。
-默认只把 cluster 计数达到 10 的代表序列交给 CAP3。CAP3 默认重叠长度下限为 40，重叠一致性为 90。
+用途：对 HIV 扩增子 Illumina 双端 reads 依次做 fastp 质控、cutadapt 引物切除、FLASH 双端合并和 cd-hit-est 去冗余。CAP 引物对应的 reads 再做 CAP3 组装，输出 contig FASTA。NCAP 引物对应的 reads 做到代表序列筛选后停止。
+默认只把 cluster 计数达到 10 的代表序列交给后续步骤。CAP3 默认重叠长度下限为 40，重叠一致性为 90。
 
 FLASH {FLASH_VERSION}
 出处：https://ccb.jhu.edu/software/FLASH/
@@ -130,6 +129,8 @@ HISTORY_EMPTY = "当前输出目录还没有历史分析记录。"
 HISTORY_NEED_OUTPUT = "请先在系统设置中选择输出目录。"
 UNPAIRED_EMPTY = "没有无法配对文件。"
 AMBIGUOUS_EMPTY = "没有无法确定方向的文件。"
+UNSAVED_PARAMS = "分析参数尚未保存"
+EDIT_BEFORE_START = "请先保存或取消分析参数的修改"
 
 PAGES = (
     ("overview", "项目概览"),
@@ -139,6 +140,7 @@ PAGES = (
     ("results", "结果查看"),
     ("log", "分析日志"),
     ("settings", "系统设置"),
+    ("about", "关于"),
 )
 PIPELINE_STEPS = (
     "核对 reads",
@@ -149,6 +151,20 @@ PIPELINE_STEPS = (
     "去冗余",
     "筛选代表序列",
     "CAP3 组装",
+)
+PIPELINE_STEPS_SPLIT = (
+    "核对 reads",
+    "质量控制",
+    "去引物",
+    "CAP：FLASH 合并",
+    "CAP：去掉短于 500 bp 的合并 reads",
+    "CAP：去冗余",
+    "CAP：筛选代表序列",
+    "CAP：CAP3 组装",
+    "NCAP：FLASH 合并",
+    "NCAP：去掉短于 500 bp 的合并 reads",
+    "NCAP：去冗余",
+    "NCAP：筛选代表序列",
 )
 PAIR_STATUS_TEXT = {"PASS": "通过", "WARNING": "警告", "ERROR": "错误"}
 HEADER_STATUS = {
@@ -227,6 +243,32 @@ def header_status_text(kind: str) -> str:
     return HEADER_STATUS.get(kind, HEADER_STATUS["idle"])
 
 
+def ask_unsaved_params(parent: tk.Misc) -> str:
+    result = {"value": "stay"}
+    dialog = tk.Toplevel(parent)
+    dialog.title(APP_NAME)
+    dialog.transient(parent)
+    dialog.resizable(False, False)
+    dialog.configure(bg=COLOR_BG)
+    body = ttk.Frame(dialog, padding=SPACE_LG)
+    body.pack(fill="both", expand=True)
+    ttk.Label(body, text=UNSAVED_PARAMS).pack(anchor="w")
+    actions = ttk.Frame(body)
+    actions.pack(fill="x", pady=(SPACE_MD, 0))
+
+    def choose(value: str) -> None:
+        result["value"] = value
+        dialog.destroy()
+
+    ttk.Button(actions, text="留下", command=lambda: choose("stay")).pack(side="right")
+    ttk.Button(actions, text="放弃", command=lambda: choose("discard")).pack(side="right", padx=(0, SPACE_SM))
+    ttk.Button(actions, text="保存", command=lambda: choose("save")).pack(side="right", padx=(0, SPACE_SM))
+    dialog.protocol("WM_DELETE_WINDOW", lambda: choose("stay"))
+    dialog.grab_set()
+    parent.wait_window(dialog)
+    return result["value"]
+
+
 class App(_BaseTk):
     def __init__(self) -> None:
         super().__init__()
@@ -238,18 +280,20 @@ class App(_BaseTk):
         self.worker: threading.Thread | None = None
         settings = load_settings()
         self._settings = settings
-        self.primer_pairs: list[tuple[str, str]] = []
+        self.primer_pairs: list = []
         forward_primer = settings.get("forward_primer", "")
         reverse_primer = settings.get("reverse_primer", "")
         try:
             ensure_primer_config()
             self.primer_pairs = load_primer_config()
             if self.primer_pairs:
-                forward_primer, reverse_primer = self.primer_pairs[0]
+                forward_primer, reverse_primer = self.primer_pairs[0].forward, self.primer_pairs[0].reverse
             else:
                 forward_primer, reverse_primer = "", ""
-        except BatchError:
-            pass
+        except BatchError as exc:
+            self._primer_load_error = str(exc)
+        else:
+            self._primer_load_error = ""
 
         self.input_var = tk.StringVar(value=settings.get("input_dir", ""))
         self.output_var = tk.StringVar(value=settings.get("output_dir", ""))
@@ -306,6 +350,8 @@ class App(_BaseTk):
         self._output_dir = ""
         self._summary_is_placeholder = True
         self._trim_primers = bool(self.primer_pairs)
+        self._params_editing = True
+        self._saved_params: dict | None = None
         self._run_widgets: list[tk.Widget] = []
         self._pages: dict[str, ttk.Frame] = {}
         self._nav_buttons: dict[str, tk.Button] = {}
@@ -396,7 +442,7 @@ class App(_BaseTk):
             button = tk.Button(
                 nav,
                 text=title,
-                command=lambda page=key: self._show_page(page),
+                command=lambda page=key: self._request_page(page),
                 font=self._font(12),
                 bg=COLOR_NAV,
                 fg=COLOR_TEXT,
@@ -427,6 +473,7 @@ class App(_BaseTk):
         self._build_results(self._pages["results"])
         self._build_log(self._pages["log"])
         self._build_settings(self._pages["settings"])
+        self._build_about(self._pages["about"])
 
         self._run_widgets = [
             self.output_entry,
@@ -435,17 +482,12 @@ class App(_BaseTk):
             self.output_browse_btn,
             self.manual_pair_btn,
             self.delete_sample_btn,
-            self.flash_min_entry,
-            self.flash_mismatch_entry,
-            self.cap3_overlap_entry,
-            self.cap3_identity_entry,
-            self.min_cluster_entry,
-            self.max_unique_entry,
-            self.primer_add_btn,
-            self.restore_defaults_btn,
         ]
-        self._run_widgets.extend(self._primer_widgets)
         self.protocol("WM_DELETE_WINDOW", self._on_close)
+        self._saved_params = self._current_param_snapshot()
+        self._lock_params()
+        if self._primer_load_error:
+            messagebox.showerror(APP_NAME, self._primer_load_error)
         self._restore_input(self._settings)
         if self._restore_note:
             self._set_header_status("idle")
@@ -481,29 +523,6 @@ class App(_BaseTk):
             ttk.Label(card, textvariable=var, style="Surface.TLabel", wraplength=900).pack(
                 anchor="w", pady=SPACE_XS
             )
-        ttk.Label(card, text="关于", style="Section.TLabel").pack(anchor="w", pady=(SPACE_MD, SPACE_XS))
-        about_body = ABOUT_TEXT + f"\n版本 {__version__}"
-        self.about_text = tk.Text(
-            card,
-            wrap="word",
-            height=about_body.count("\n") + 1,
-            font=self._font(12),
-            fg=COLOR_TEXT,
-            bg=COLOR_SURFACE,
-            relief="solid",
-            bd=1,
-            highlightthickness=2,
-            highlightbackground=COLOR_LINE,
-            highlightcolor=COLOR_FOCUS,
-            padx=SPACE_SM,
-            pady=SPACE_SM,
-        )
-        self.about_text.pack(fill="x")
-        self.about_text.insert("1.0", about_body)
-        self.about_text.bind("<Key>", self._about_text_key)
-        self.about_text.bind("<<Paste>>", lambda _event: "break")
-        self.about_text.bind("<<Cut>>", lambda _event: "break")
-        self._bind_overview_scroll(self.about_text)
         ttk.Label(card, text="历史分析记录", style="Section.TLabel").pack(anchor="w", pady=(SPACE_MD, SPACE_XS))
         history_wrap = ttk.Frame(card, style="Surface.TFrame")
         history_wrap.pack(fill="x")
@@ -530,7 +549,7 @@ class App(_BaseTk):
         actions = ttk.Frame(card, style="Surface.TFrame")
         actions.pack(fill="x", pady=(SPACE_MD, 0))
         ttk.Button(actions, text="查看结果", command=self._open_history_record).pack(side="left")
-        ttk.Button(actions, text="前往运行分析", command=lambda: self._show_page("run")).pack(
+        ttk.Button(actions, text="前往运行分析", command=lambda: self._request_page("run")).pack(
             side="left", padx=(SPACE_SM, 0)
         )
         self._bind_overview_scroll(card)
@@ -685,12 +704,8 @@ class App(_BaseTk):
         ttk.Label(run, text="当前样本步骤", style="Section.TLabel").pack(anchor="w")
         steps = ttk.Frame(run, style="Surface.TFrame")
         steps.pack(fill="x", pady=(SPACE_SM, 0))
-        for index, name in enumerate(PIPELINE_STEPS, start=1):
-            label = ttk.Label(steps, text=f"{index}. {name}    等待", style="Surface.TLabel")
-            label.pack(anchor="w", pady=2)
-            self._step_labels[name] = label
-            self._step_states[name] = "等待"
-        self._reset_steps()
+        self._steps_frame = steps
+        self._rebuild_steps(PIPELINE_STEPS)
 
     def _build_results(self, page: ttk.Frame) -> None:
         results = ttk.LabelFrame(page, text="结果查看", padding=SPACE_MD)
@@ -732,9 +747,17 @@ class App(_BaseTk):
             "raw_pairs": 130,
             "clean_reads": 110,
             "primer_pairs": 150,
+            "cap_primer_pairs": 170,
+            "ncap_primer_pairs": 180,
             "merged": 120,
+            "cap_merged": 150,
+            "ncap_merged": 160,
             "unique": 150,
+            "cap_unique": 170,
+            "ncap_unique": 180,
             "filtered": 150,
+            "cap_filtered": 170,
+            "ncap_filtered": 180,
             "contigs": 90,
             "status_text": 80,
             "note": 260,
@@ -782,6 +805,35 @@ class App(_BaseTk):
         scroll.pack(side="right", fill="y")
         self._set_log_text(LOG_EMPTY)
 
+    def _build_about(self, page: ttk.Frame) -> None:
+        card = ttk.LabelFrame(page, text="关于", padding=SPACE_MD)
+        card.pack(fill="both", expand=True)
+        wrap = ttk.Frame(card, style="Surface.TFrame")
+        wrap.pack(fill="both", expand=True)
+        about_body = ABOUT_TEXT + f"\n版本 {__version__}"
+        self.about_text = tk.Text(
+            wrap,
+            wrap="word",
+            font=self._font(12),
+            fg=COLOR_TEXT,
+            bg=COLOR_SURFACE,
+            relief="solid",
+            bd=1,
+            highlightthickness=2,
+            highlightbackground=COLOR_LINE,
+            highlightcolor=COLOR_FOCUS,
+            padx=SPACE_SM,
+            pady=SPACE_SM,
+        )
+        scroll = ttk.Scrollbar(wrap, orient="vertical", command=self.about_text.yview)
+        self.about_text.configure(yscrollcommand=scroll.set)
+        self.about_text.pack(side="left", fill="both", expand=True)
+        scroll.pack(side="right", fill="y")
+        self.about_text.insert("1.0", about_body)
+        self.about_text.bind("<Key>", self._about_text_key)
+        self.about_text.bind("<<Paste>>", lambda _event: "break")
+        self.about_text.bind("<<Cut>>", lambda _event: "break")
+
     def _build_settings(self, page: ttk.Frame) -> None:
         canvas = tk.Canvas(page, highlightthickness=0, bg=COLOR_BG, bd=0)
         scroll = ttk.Scrollbar(page, orient="vertical", command=canvas.yview)
@@ -795,8 +847,11 @@ class App(_BaseTk):
 
         top = ttk.Frame(advanced, style="Surface.TFrame")
         top.grid(row=0, column=0, columnspan=2, sticky="ew", pady=(0, SPACE_SM))
+        self.edit_params_btn = ttk.Button(top, text="修改", command=self._begin_edit_params)
+        self.save_params_btn = ttk.Button(top, text="保存", command=self._save_params)
+        self.cancel_params_btn = ttk.Button(top, text="取消", command=self._cancel_param_edit)
         self.restore_defaults_btn = ttk.Button(top, text="恢复默认", command=self._restore_defaults)
-        self.restore_defaults_btn.pack(side="right")
+        self._refresh_param_buttons()
         self.runtime_label = ttk.Label(advanced, textvariable=self.runtime_var, style="Hint.TLabel", wraplength=860)
         self.runtime_label.grid(row=1, column=0, columnspan=2, sticky="ew", pady=(0, SPACE_SM))
 
@@ -836,7 +891,7 @@ class App(_BaseTk):
         self.cap3_identity_entry.grid(row=1, column=1, sticky="w", pady=SPACE_XS)
 
         filters = ttk.LabelFrame(advanced, text="筛选与上限", padding=SPACE_SM)
-        filters.grid(row=4, column=0, sticky="nsew", padx=(0, SPACE_SM))
+        filters.grid(row=4, column=0, columnspan=2, sticky="ew", pady=(0, SPACE_SM))
         ttk.Label(filters, text="cluster 最小计数", style="Surface.TLabel").grid(row=0, column=0, sticky="w", padx=(0, SPACE_SM), pady=SPACE_XS)
         self.min_cluster_entry = ttk.Entry(filters, textvariable=self.min_cluster_count_var, width=10)
         self.min_cluster_entry.grid(row=0, column=1, sticky="w", pady=SPACE_XS)
@@ -847,28 +902,53 @@ class App(_BaseTk):
             filters,
             text="超过上限会失败，建议先检查扩增子多样性或过滤低质量 reads",
             style="Hint.TLabel",
-            wraplength=400,
+            wraplength=860,
         ).grid(row=2, column=0, columnspan=2, sticky="ew", pady=(SPACE_XS, 0))
 
         primers = ttk.LabelFrame(advanced, text="引物", padding=SPACE_SM)
-        primers.grid(row=4, column=1, sticky="nsew")
-        self.primer_rows_frame = ttk.Frame(primers, style="Surface.TFrame")
-        self.primer_rows_frame.grid(row=0, column=0, sticky="ew")
-        self.primer_add_btn = ttk.Button(primers, text="增加引物", command=self._add_primer_row)
-        self.primer_add_btn.grid(row=1, column=0, sticky="w", pady=(SPACE_SM, 0))
+        primers.grid(row=5, column=0, columnspan=2, sticky="ew")
+        self._primer_group_frames: dict[str, ttk.Frame] = {}
+        self._primer_empty_labels: dict[str, ttk.Label] = {}
+        self._primer_add_buttons: list[ttk.Button] = []
+        group_notes = {
+            "CAP": "匹配后的 reads 做 CAP3 组装。",
+            "NCAP": "匹配后的 reads 不做 CAP3 组装。",
+        }
+        for row, group in enumerate(("CAP", "NCAP")):
+            base = row * 4
+            ttk.Label(primers, text=f"{group} 引物", style="Section.TLabel").grid(
+                row=base, column=0, sticky="w", pady=(SPACE_MD if row else 0, SPACE_XS)
+            )
+            ttk.Label(primers, text=group_notes[group], style="Hint.TLabel").grid(
+                row=base + 1, column=0, sticky="w", pady=(0, SPACE_XS)
+            )
+            frame = ttk.Frame(primers, style="Surface.TFrame")
+            frame.grid(row=base + 2, column=0, sticky="ew")
+            self._primer_group_frames[group] = frame
+            empty = ttk.Label(frame, text="这一组还没有引物。", style="Hint.TLabel")
+            self._primer_empty_labels[group] = empty
+            add_btn = ttk.Button(primers, text=f"增加 {group} 引物", command=lambda item=group: self._add_primer_row(group=item))
+            add_btn.grid(row=base + 3, column=0, sticky="w", pady=(SPACE_XS, 0))
+            self._primer_add_buttons.append(add_btn)
+        self.primer_add_btn = self._primer_add_buttons[0]
         self.primer_hint_var = tk.StringVar(value=self._primer_hint())
         ttk.Label(
             primers,
             textvariable=self.primer_hint_var,
             style="Hint.TLabel",
-            wraplength=420,
-        ).grid(row=2, column=0, sticky="ew", pady=(SPACE_XS, 0))
+            wraplength=860,
+        ).grid(row=8, column=0, sticky="ew", pady=(SPACE_MD, 0))
         primers.columnconfigure(0, weight=1)
         advanced.columnconfigure(0, weight=1)
         advanced.columnconfigure(1, weight=1)
-        initial_pairs = list(self.primer_pairs) or [("", "")]
-        for forward, reverse in initial_pairs:
-            self._add_primer_row(forward, reverse)
+        for pair in self.primer_pairs:
+            self._add_primer_row(pair.forward, pair.reverse, pair.group)
+        self._refresh_primer_widgets()
+
+    def _request_page(self, key: str) -> None:
+        if self._current_page == "settings" and key != "settings" and not self._confirm_leave_params():
+            return
+        self._show_page(key)
 
     def _show_page(self, key: str) -> None:
         self._current_page = key
@@ -1005,7 +1085,7 @@ class App(_BaseTk):
             return
         self.batch_name_var.set(self._history_batch_names.get(selection[0], ""))
         self._persist_settings()
-        self._show_page("results")
+        self._request_page("results")
 
     def _set_log_text(self, text: str) -> None:
         self.log_text.configure(state="normal")
@@ -1033,23 +1113,42 @@ class App(_BaseTk):
             self._refresh_log()
             self._log_job = self.after(1000, self._schedule_log_refresh)
 
+    def _rebuild_steps(self, names: tuple[str, ...]) -> None:
+        for child in self._steps_frame.winfo_children():
+            child.destroy()
+        self._step_labels = {}
+        self._step_states = {}
+        self._pipeline_steps = names
+        for index, name in enumerate(names, start=1):
+            label = ttk.Label(self._steps_frame, text=f"{index}. {name}    等待", style="Surface.TLabel")
+            label.pack(anchor="w", pady=2)
+            self._step_labels[name] = label
+            self._step_states[name] = "等待"
+        self._reset_steps()
+
     def _reset_steps(self) -> None:
-        for name in PIPELINE_STEPS:
+        for name in self._pipeline_steps:
             state = "跳过" if name == "去引物" and not self._trim_primers else "等待"
             self._set_step_state(name, state)
 
     def _set_step_state(self, name: str, state: str) -> None:
         self._step_states[name] = state
-        index = PIPELINE_STEPS.index(name) + 1
+        index = self._pipeline_steps.index(name) + 1
         self._step_labels[name].configure(text=f"{index}. {name}    {state}")
 
     def _advance_steps(self, step: str) -> None:
+        if step in {"CAP：跳过", "NCAP：跳过"}:
+            prefix = step.split("：", 1)[0] + "："
+            for name in self._pipeline_steps:
+                if name.startswith(prefix):
+                    self._set_step_state(name, "跳过")
+            return
         if step not in self._step_labels:
             if step in {"准备", "开始", "完成"}:
                 return
             return
         seen = False
-        for name in PIPELINE_STEPS:
+        for name in self._pipeline_steps:
             if name == step:
                 seen = True
                 self._set_step_state(name, "进行中")
@@ -1101,6 +1200,8 @@ class App(_BaseTk):
         entry_state = "disabled" if running else "normal"
         for widget in self._run_widgets:
             widget.configure(state=entry_state)
+        self._apply_param_lock()
+        self._refresh_param_buttons()
         if running:
             self.start_btn.configure(state="disabled")
             self.cancel_btn.configure(state="normal")
@@ -1204,19 +1305,148 @@ class App(_BaseTk):
         if saved_dir:
             self._set_input_dir(saved_dir)
 
-    def _persist_settings(self) -> None:
-        options = None
+    def _current_param_snapshot(self) -> dict:
+        return {
+            "flash_min": self.flash_min_var.get(),
+            "flash_mismatch": self.flash_mismatch_var.get(),
+            "cap3_overlap": self.cap3_overlap_var.get(),
+            "cap3_identity": self.cap3_identity_var.get(),
+            "min_cluster": self.min_cluster_count_var.get(),
+            "max_unique": self.max_unique_var.get(),
+            "primers": [(row["forward"].get(), row["reverse"].get(), row["group"]) for row in self._primer_rows],
+        }
+
+    def _params_dirty(self) -> bool:
+        return self._saved_params is not None and self._current_param_snapshot() != self._saved_params
+
+    def _param_widgets(self) -> list[tk.Widget]:
+        widgets: list[tk.Widget] = [
+            self.flash_min_entry,
+            self.flash_mismatch_entry,
+            self.cap3_overlap_entry,
+            self.cap3_identity_entry,
+            self.min_cluster_entry,
+            self.max_unique_entry,
+        ]
+        widgets.extend(self._primer_add_buttons)
+        widgets.extend(self._primer_widgets)
+        return widgets
+
+    def _apply_param_lock(self) -> None:
+        locked = (not self._params_editing) or self._batch_running
+        state = "disabled" if locked else "normal"
+        for widget in self._param_widgets():
+            widget.configure(state=state)
+
+    def _refresh_param_buttons(self) -> None:
+        for button in (self.edit_params_btn, self.save_params_btn, self.cancel_params_btn, self.restore_defaults_btn):
+            button.pack_forget()
+        if self._params_editing and not self._batch_running:
+            self.save_params_btn.pack(side="right")
+            self.cancel_params_btn.pack(side="right", padx=(0, SPACE_SM))
+            self.restore_defaults_btn.pack(side="right", padx=(0, SPACE_SM))
+            return
+        self.edit_params_btn.pack(side="right")
+        self.edit_params_btn.configure(state="disabled" if self._batch_running else "normal")
+
+    def _lock_params(self) -> None:
+        self._params_editing = False
+        self._apply_param_lock()
+        self._refresh_param_buttons()
+
+    def _begin_edit_params(self) -> None:
+        if self._batch_running:
+            return
+        self._params_editing = True
+        self._apply_param_lock()
+        self._refresh_param_buttons()
+
+    def _restore_saved_params(self) -> None:
+        snap = self._saved_params or self._current_param_snapshot()
+        self.flash_min_var.set(str(snap["flash_min"]))
+        self.flash_mismatch_var.set(str(snap["flash_mismatch"]))
+        self.cap3_overlap_var.set(str(snap["cap3_overlap"]))
+        self.cap3_identity_var.set(str(snap["cap3_identity"]))
+        self.min_cluster_count_var.set(str(snap["min_cluster"]))
+        self.max_unique_var.set(str(snap["max_unique"]))
+        for row in list(self._primer_rows):
+            row["frame"].destroy()
+        self._primer_rows = []
+        for forward, reverse, group in snap["primers"]:
+            self._add_primer_row(forward, reverse, group)
+        self._refresh_primer_widgets()
+
+    def _cancel_param_edit(self) -> None:
+        if self._batch_running or not self._params_editing:
+            return
+        self._restore_saved_params()
+        self._lock_params()
+
+    def _options_from_snapshot(self, snap: dict) -> AnalysisOptions:
+        from hiv_assemble.primers import PrimerPair
+
+        options = AnalysisOptions(
+            max_unique=int(str(snap["max_unique"]).strip()),
+            min_cluster_count=int(str(snap["min_cluster"]).strip()),
+            flash_min_overlap=int(str(snap["flash_min"]).strip()),
+            flash_max_mismatch=float(str(snap["flash_mismatch"]).strip()),
+            cap3_overlap=int(str(snap["cap3_overlap"]).strip()),
+            cap3_identity=int(str(snap["cap3_identity"]).strip()),
+            primer_pairs=[PrimerPair(forward, reverse, group) for forward, reverse, group in snap["primers"]],
+        )
+        options.validate()
+        return options
+
+    def _saved_options(self) -> AnalysisOptions | None:
         try:
-            options = AnalysisOptions(
-                max_unique=int(self.max_unique_var.get().strip()),
-                min_cluster_count=int(self.min_cluster_count_var.get().strip()),
-                flash_min_overlap=int(self.flash_min_var.get().strip()),
-                flash_max_mismatch=float(self.flash_mismatch_var.get().strip()),
-                cap3_overlap=int(self.cap3_overlap_var.get().strip()),
-                cap3_identity=int(self.cap3_identity_var.get().strip()),
-                primer_pairs=self._raw_primer_pairs(),
-            )
+            return self._options_from_snapshot(self._saved_params or self._current_param_snapshot())
         except ValueError:
+            messagebox.showerror(APP_NAME, "系统设置中的数值必须是数字")
+            self._show_page("settings")
+            return None
+        except BatchError as exc:
+            messagebox.showerror(APP_NAME, str(exc))
+            self._show_page("settings")
+            return None
+
+    def _save_params(self) -> bool:
+        if self._batch_running or not self._params_editing:
+            return False
+        options = self._read_options()
+        if options is None:
+            return False
+        try:
+            save_analysis_params(options)
+            save_primer_config(options.primer_pairs)
+        except OSError as exc:
+            messagebox.showerror(APP_NAME, f"无法写入引物配置文件: {exc}")
+            return False
+        self.primer_pairs = list(options.primer_pairs)
+        self._primer_load_error = ""
+        self._trim_primers = options.trim_primers()
+        self._saved_params = self._current_param_snapshot()
+        self._lock_params()
+        return True
+
+    def _confirm_leave_params(self) -> bool:
+        if not self._params_editing:
+            return True
+        if not self._params_dirty():
+            self._lock_params()
+            return True
+        choice = ask_unsaved_params(self)
+        if choice == "stay":
+            return False
+        if choice == "save":
+            return self._save_params()
+        self._restore_saved_params()
+        self._lock_params()
+        return True
+
+    def _persist_settings(self) -> None:
+        try:
+            options = self._options_from_snapshot(self._saved_params or self._current_param_snapshot())
+        except (ValueError, BatchError, TypeError, KeyError):
             options = AnalysisOptions()
         input_dir = "" if self.input_mode == "files" else self.input_var.get().strip()
         input_files = [str(path) for path in self.selected_files] if self.input_mode == "files" else []
@@ -1229,7 +1459,7 @@ class App(_BaseTk):
         )
 
     def _restore_defaults(self) -> None:
-        if self._batch_running:
+        if self._batch_running or not self._params_editing:
             return
         self.flash_min_var.set(str(FLASH_MIN_OVERLAP))
         self.flash_mismatch_var.set(str(FLASH_MAX_MISMATCH))
@@ -1245,22 +1475,11 @@ class App(_BaseTk):
         for row in list(self._primer_rows):
             row["frame"].destroy()
         self._primer_rows = []
-        for forward, reverse in pairs or [("", "")]:
-            self._add_primer_row(forward, reverse)
-        self.primer_pairs = list(pairs)
+        for pair in pairs:
+            self._add_primer_row(pair.forward, pair.reverse, pair.group)
+        self._refresh_primer_widgets()
 
     def _finish_close(self) -> None:
-        pairs = self._validated_primer_pairs()
-        if pairs is None:
-            self._closing = False
-            return
-        try:
-            save_primer_config(pairs)
-        except OSError as exc:
-            self._closing = False
-            messagebox.showerror(APP_NAME, f"无法写入引物配置文件: {exc}")
-            return
-        self.primer_pairs = pairs
         self._persist_settings()
         self.destroy()
 
@@ -1278,6 +1497,8 @@ class App(_BaseTk):
             self._closing = True
             self._cancel()
             self._wait_then_close()
+            return
+        if not self._confirm_leave_params():
             return
         self._finish_close()
 
@@ -1343,8 +1564,16 @@ class App(_BaseTk):
         return options
 
     def _start(self) -> None:
+        if self._params_editing:
+            messagebox.showinfo(APP_NAME, EDIT_BEFORE_START)
+            self._show_page("settings")
+            return
+        if self._primer_load_error and not (self._saved_params or {}).get("primers"):
+            messagebox.showerror(APP_NAME, self._primer_load_error)
+            self._show_page("settings")
+            return
         output_dir = self.output_var.get().strip()
-        options = self._read_options()
+        options = self._saved_options()
         if options is None:
             self._show_page("settings")
             return
@@ -1391,12 +1620,6 @@ class App(_BaseTk):
             return
         self.batch_name_var.set(batch_name)
         self._persist_settings()
-
-        try:
-            save_primer_config(options.primer_pairs)
-        except OSError as exc:
-            messagebox.showerror(APP_NAME, f"无法写入引物配置文件: {exc}")
-            return
         self.primer_pairs = list(options.primer_pairs)
 
         self._refresh_pairing()
@@ -1410,7 +1633,7 @@ class App(_BaseTk):
 
         self.cancel_event.clear()
         self._trim_primers = options.trim_primers()
-        self._reset_steps()
+        self._rebuild_steps(PIPELINE_STEPS_SPLIT if self._trim_primers else PIPELINE_STEPS)
         self._set_running_ui(True)
         self._show_summary_placeholder()
         self._clear_qc_table()
@@ -1562,7 +1785,7 @@ class App(_BaseTk):
         rows = read_qc_table(path)
         headers = rows[0] if rows else []
         for row in rows[1:]:
-            status = row[8] if len(row) > 8 else ""
+            status = row[headers.index("status")] if "status" in headers and headers.index("status") < len(row) else ""
             tags = (status,) if status in {"success", "failed", "skipped", "not_run"} else ()
             self.qc_table.insert("", "end", values=format_qc_display_row(headers, row), tags=tags)
         if self.qc_table.get_children():
@@ -1571,33 +1794,33 @@ class App(_BaseTk):
             self._set_qc_empty("质控汇总是空的。可打开输出目录核对 batch_summary.csv。")
 
     def _primer_hint(self) -> str:
-        return "每一对都必须同时填写正向引物和反向引物。全部留空则跳过去引物。可使用兼并碱基，例如 Y、R、K。read pairs 匹配其中一对即保留，并按列表靠前的一对切除。"
+        return "引物分成 CAP 和 NCAP。每一对都必须同时填写正向引物和反向引物。某一组可以留空。全部留空则跳过去引物。可使用兼并碱基，例如 Y、R、K。双端 read pairs 匹配其中一对即保留，并按列表靠前的一对切除和归类。"
 
-    def _raw_primer_pairs(self) -> list[tuple[str, str]]:
-        return [(row["forward"].get(), row["reverse"].get()) for row in self._primer_rows]
+    def _raw_primer_pairs(self) -> list:
+        from hiv_assemble.primers import PrimerPair
 
-    def _validated_primer_pairs(self) -> list[tuple[str, str]] | None:
-        try:
-            return validate_primer_pairs(self._raw_primer_pairs())
-        except BatchError as exc:
-            messagebox.showerror(APP_NAME, str(exc))
-            self._show_page("settings")
-            return None
+        return [PrimerPair(row["forward"].get(), row["reverse"].get(), row["group"]) for row in self._primer_rows]
 
     def _refresh_primer_widgets(self) -> None:
         self._primer_widgets = []
         for row in self._primer_rows:
             self._primer_widgets.extend([row["forward_entry"], row["reverse_entry"], row["delete_btn"]])
-        self._run_widgets = [widget for widget in self._run_widgets if widget not in getattr(self, "_old_primer_widgets", [])]
-        self._old_primer_widgets = list(self._primer_widgets)
-        self._run_widgets.extend(self._primer_widgets)
-        for index, row in enumerate(self._primer_rows, start=1):
-            row["label"].configure(text=f"第{index}对")
+        counts = {"CAP": 0, "NCAP": 0}
+        for row in self._primer_rows:
+            counts[row["group"]] += 1
+            row["label"].configure(text=f"第 {counts[row['group']]} 对")
+        for group, empty in self._primer_empty_labels.items():
+            if counts[group]:
+                empty.pack_forget()
+            else:
+                empty.pack(anchor="w", pady=SPACE_XS)
+        if hasattr(self, "flash_min_entry"):
+            self._apply_param_lock()
 
-    def _add_primer_row(self, forward: str = "", reverse: str = "") -> None:
-        if self._batch_running:
+    def _add_primer_row(self, forward: str = "", reverse: str = "", group: str = "CAP") -> None:
+        if self._batch_running or (hasattr(self, "edit_params_btn") and not self._params_editing):
             return
-        row_frame = ttk.Frame(self.primer_rows_frame, style="Surface.TFrame")
+        row_frame = ttk.Frame(self._primer_group_frames[group], style="Surface.TFrame")
         row_frame.pack(fill="x", pady=SPACE_XS)
         label = ttk.Label(row_frame, text="", style="Surface.TLabel")
         label.grid(row=0, column=0, rowspan=2, sticky="nw", padx=(0, SPACE_SM))
@@ -1609,7 +1832,12 @@ class App(_BaseTk):
         reverse_var = tk.StringVar(value=reverse)
         reverse_entry = ttk.Entry(row_frame, textvariable=reverse_var, width=28)
         reverse_entry.grid(row=1, column=2, sticky="ew", pady=SPACE_XS)
-        delete_btn = ttk.Button(row_frame, text="删除", command=lambda frame=row_frame: self._delete_primer_row(frame))
+        delete_btn = ttk.Button(
+            row_frame,
+            text="删除",
+            command=lambda frame=row_frame: self._delete_primer_row(frame),
+            style="Danger.TButton",
+        )
         delete_btn.grid(row=0, column=3, rowspan=2, padx=(SPACE_SM, 0))
         row_frame.columnconfigure(2, weight=1)
         self._primer_rows.append(
@@ -1621,18 +1849,16 @@ class App(_BaseTk):
                 "forward_entry": forward_entry,
                 "reverse_entry": reverse_entry,
                 "delete_btn": delete_btn,
+                "group": group,
             }
         )
         self._refresh_primer_widgets()
 
     def _delete_primer_row(self, frame: ttk.Frame) -> None:
-        if self._batch_running:
+        if self._batch_running or not self._params_editing:
             return
         self._primer_rows = [row for row in self._primer_rows if row["frame"] is not frame]
         frame.destroy()
-        if not self._primer_rows:
-            self._add_primer_row()
-            return
         self._refresh_primer_widgets()
 
     def _cancel(self) -> None:

@@ -5,48 +5,52 @@ from pathlib import Path
 from hiv_assemble.cli import main
 from hiv_assemble.errors import BatchError
 from hiv_assemble.primer_config import load_primer_config, save_primer_config
+from hiv_assemble.primers import PrimerPair
 
 
 class PrimerConfigTests(unittest.TestCase):
-    def test_load_english_and_chinese_keys(self):
+    def test_load_cap_and_ncap_numbered_pairs(self):
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / "primers.ini"
             path.write_text(
-                "# comment\n正向引物 = ggaa gcttcc\n反向引物 = cctt aattgg\n",
-                encoding="utf-8",
-            )
-            self.assertEqual(load_primer_config(path), [("ggaa gcttcc", "cctt aattgg")])
-
-    def test_load_multiple_numbered_pairs(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            path = Path(tmp) / "primers.ini"
-            path.write_text(
-                "forward_primer = ACGTACGTAC\n"
-                "reverse_primer = TGCATGCATG\n"
-                "forward_primer_2 = GGAAGCTTCC\n"
-                "reverse_primer_2 = CCTTAATTGG\n",
+                "[CAP]\n"
+                "forward_primer_1 = ACGTACGTAC\n"
+                "reverse_primer_1 = TGCATGCATG\n"
+                "[NCAP]\n"
+                "正向引物_2 = GGAAGCTTCC\n"
+                "反向引物_2 = CCTTAATTGG\n",
                 encoding="utf-8",
             )
             self.assertEqual(
                 load_primer_config(path),
-                [("ACGTACGTAC", "TGCATGCATG"), ("GGAAGCTTCC", "CCTTAATTGG")],
+                [
+                    PrimerPair("ACGTACGTAC", "TGCATGCATG", "CAP"),
+                    PrimerPair("GGAAGCTTCC", "CCTTAATTGG", "NCAP"),
+                ],
             )
 
-    def test_load_pair_sections(self):
+    def test_one_group_may_be_empty(self):
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / "primers.ini"
             path.write_text(
-                "[pair1]\nforward_primer = ACGT\nreverse_primer = TGCA\n"
-                "[pair2]\n正向引物 = GGAA\n反向引物 = CCTT\n",
+                "[CAP]\nforward_primer_1 = ACGT\nreverse_primer_1 = TGCA\n[NCAP]\n",
                 encoding="utf-8",
             )
-            self.assertEqual(load_primer_config(path), [("ACGT", "TGCA"), ("GGAA", "CCTT")])
+            self.assertEqual(load_primer_config(path), [PrimerPair("ACGT", "TGCA", "CAP")])
+
+    def test_missing_sections_are_rejected(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "primers.ini"
+            path.write_text("forward_primer_1 = ACGT\nreverse_primer_1 = TGCA\n", encoding="utf-8")
+            with self.assertRaises(BatchError) as caught:
+                load_primer_config(path)
+            self.assertIn("[CAP]", str(caught.exception))
 
     def test_incomplete_pair_is_rejected(self):
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / "primers.ini"
             path.write_text(
-                "forward_primer = ACGT\nreverse_primer = TGCA\nforward_primer_2 = GGAA\n",
+                "[CAP]\nforward_primer_1 = ACGT\nreverse_primer_1 = TGCA\nforward_primer_2 = GGAA\n[NCAP]\n",
                 encoding="utf-8",
             )
             with self.assertRaises(BatchError) as caught:
@@ -57,20 +61,34 @@ class PrimerConfigTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             self.assertEqual(load_primer_config(Path(tmp) / "missing.ini"), [])
 
-    def test_unknown_key_is_rejected(self):
+    def test_unnumbered_key_is_rejected(self):
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / "primers.ini"
-            path.write_text("foward_primer = ACGT\n", encoding="utf-8")
+            path.write_text("[CAP]\nforward_primer = ACGT\nreverse_primer = TGCA\n[NCAP]\n", encoding="utf-8")
             with self.assertRaises(BatchError):
                 load_primer_config(path)
 
     def test_save_and_reload(self):
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / "primers.ini"
-            save_primer_config([("ACGTACGTAC", "TGCATGCATG"), ("GGAAGCTTCC", "CCTTAATTGG")], path)
+            save_primer_config(
+                [
+                    PrimerPair("ACGTACGTAC", "TGCATGCATG", "CAP"),
+                    PrimerPair("GGAAGCTTCC", "CCTTAATTGG", "NCAP"),
+                ],
+                path,
+            )
+            text = path.read_text(encoding="utf-8")
+            self.assertIn("[CAP]", text)
+            self.assertIn("[NCAP]", text)
+            self.assertIn("forward_primer_1 = ACGTACGTAC", text)
+            self.assertIn("forward_primer_2 = GGAAGCTTCC", text)
             self.assertEqual(
                 load_primer_config(path),
-                [("ACGTACGTAC", "TGCATGCATG"), ("GGAAGCTTCC", "CCTTAATTGG")],
+                [
+                    PrimerPair("ACGTACGTAC", "TGCATGCATG", "CAP"),
+                    PrimerPair("GGAAGCTTCC", "CCTTAATTGG", "NCAP"),
+                ],
             )
 
     def test_cli_reads_primers_config_before_analysis(self):
@@ -78,7 +96,7 @@ class PrimerConfigTests(unittest.TestCase):
             root = Path(tmp)
             (root / "in").mkdir()
             config = root / "primers.ini"
-            config.write_text("forward_primer = ACGT\n", encoding="utf-8")
+            config.write_text("[CAP]\nforward_primer_1 = ACGT\n[NCAP]\n", encoding="utf-8")
             code = main(
                 [
                     "--input",
@@ -90,3 +108,7 @@ class PrimerConfigTests(unittest.TestCase):
                 ]
             )
             self.assertEqual(code, 2)
+
+    def test_cli_rejects_removed_primer_flags(self):
+        with self.assertRaises(SystemExit):
+            main(["--input", "in", "--output", "out", "--forward-primer", "ACGT", "--reverse-primer", "TGCA"])
