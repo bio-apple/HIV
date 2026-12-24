@@ -4,11 +4,6 @@
 
 当前线上版本：Sierra 3.5.7（2026-09-27），HIVdb 算法 10.2（2026-04-26）。见 [Release Notes](https://hivdb.stanford.edu/page/release-notes/)。
 
-相邻入口：
-
-- 突变列表：[by-patterns](https://hivdb.stanford.edu/hivdb/by-patterns/)
-- NGS reads：[by-reads](https://hivdb.stanford.edu/hivdb/by-reads/)
-
 ## 输入与输出
 
 网页可粘贴或上传序列。单条可以是纯核酸或 FASTA，多条必须用 FASTA。网页表单上限 1000 条，每条最多 3000 个核苷酸，支持 IUPAC 兼并碱基。
