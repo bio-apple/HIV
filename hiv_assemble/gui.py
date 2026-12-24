@@ -6,7 +6,7 @@ import threading
 import time
 import tkinter as tk
 from pathlib import Path
-from tkinter import filedialog, messagebox, ttk
+from tkinter import messagebox, ttk
 
 try:
     from tkinterdnd2 import DND_FILES, TkinterDnD
@@ -18,7 +18,7 @@ from hiv_assemble import APP_NAME, __version__
 from hiv_assemble.errors import BatchError, SampleError
 from hiv_assemble.fastq.filename_parser import FASTQ_EXTENSIONS
 from hiv_assemble.fastq.pairing import apply_manual_pair, scan_fastq_files, scan_fastq_folder
-from hiv_assemble.input_dialog import choose_input
+from hiv_assemble.input_dialog import choose_input, choose_output_dir
 from hiv_assemble.input_selection import (
     DROP_REJECT,
     DROP_TARGET,
@@ -1643,7 +1643,7 @@ class App(_BaseTk):
         self._show_page("samples")
 
     def _choose_output(self) -> None:
-        path = filedialog.askdirectory(title="选择输出目录")
+        path = choose_output_dir(self)
         if path:
             self.output_var.set(path)
 

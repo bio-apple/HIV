@@ -1,6 +1,7 @@
 import unittest
 
 from hiv_assemble.gui import header_status_text, pair_status_text
+from hiv_assemble.input_dialog import _macos_open_panel_script
 
 
 class GuiHelperTests(unittest.TestCase):
@@ -14,3 +15,14 @@ class GuiHelperTests(unittest.TestCase):
         self.assertEqual(header_status_text("running"), "运行中")
         self.assertEqual(header_status_text("ok"), "完成")
         self.assertEqual(header_status_text("error"), "失败")
+
+    def test_macos_open_panel_script_orders_dialog_front(self):
+        script = _macos_open_panel_script(
+            choose_files=True,
+            choose_directories=True,
+            multiple=True,
+            message="选择一个输入文件夹，或一组 FASTQ 文件",
+        )
+        self.assertIn("activateIgnoringOtherApps(true)", script)
+        self.assertIn("NSModalPanelWindowLevel", script)
+        self.assertIn("makeKeyAndOrderFront(null)", script)

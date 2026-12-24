@@ -4,22 +4,68 @@ import subprocess
 import sys
 import tkinter as tk
 from pathlib import Path
-from tkinter import ttk
+from tkinter import filedialog, ttk
 
 from hiv_assemble.fastq.filename_parser import looks_like_fastq
 
 CHOOSE_TITLE = "浏览"
 CHOOSE_PROMPT = "选择一个输入文件夹，或一组 FASTQ 文件"
+OUTPUT_PROMPT = "选择输出目录"
+
+
+def hold_dialog_parent(parent: tk.Misc) -> None:
+    parent.update_idletasks()
+    try:
+        parent.grab_set()
+    except tk.TclError:
+        pass
+    try:
+        parent.attributes("-disabled", True)
+    except tk.TclError:
+        pass
+
+
+def release_dialog_parent(parent: tk.Misc) -> None:
+    try:
+        parent.grab_release()
+    except tk.TclError:
+        pass
+    try:
+        parent.attributes("-disabled", False)
+    except tk.TclError:
+        pass
+    parent.lift()
+    parent.focus_force()
 
 
 def choose_input(parent: tk.Misc, initial_dir: str = "") -> list[str] | None:
     start = _start_dir(initial_dir)
     if sys.platform == "darwin":
+        hold_dialog_parent(parent)
         try:
             return _choose_input_macos()
         except (OSError, RuntimeError):
             pass
+        finally:
+            release_dialog_parent(parent)
     return _choose_input_tk(parent, start)
+
+
+def choose_output_dir(parent: tk.Misc) -> str:
+    if sys.platform == "darwin":
+        hold_dialog_parent(parent)
+        try:
+            chosen = _choose_directory_macos()
+            return chosen or ""
+        except (OSError, RuntimeError):
+            pass
+        finally:
+            release_dialog_parent(parent)
+    hold_dialog_parent(parent)
+    try:
+        return filedialog.askdirectory(parent=parent, title=OUTPUT_PROMPT) or ""
+    finally:
+        release_dialog_parent(parent)
 
 
 def _start_dir(initial_dir: str) -> Path:
@@ -31,30 +77,39 @@ def _start_dir(initial_dir: str) -> Path:
     return Path.home()
 
 
-def _choose_input_macos() -> list[str] | None:
-    script = """
+def _macos_open_panel_script(*, choose_files: bool, choose_directories: bool, multiple: bool, message: str) -> str:
+    return f"""
 ObjC.import("AppKit");
-function run() {
+function run() {{
+  var app = $.NSApplication.sharedApplication;
+  app.setActivationPolicy($.NSApplicationActivationPolicyRegular);
+  app.activateIgnoringOtherApps(true);
   var panel = $.NSOpenPanel.openPanel;
-  panel.canChooseFiles = true;
-  panel.canChooseDirectories = true;
-  panel.allowsMultipleSelection = true;
+  panel.canChooseFiles = {"true" if choose_files else "false"};
+  panel.canChooseDirectories = {"true" if choose_directories else "false"};
+  panel.allowsMultipleSelection = {"true" if multiple else "false"};
   panel.canCreateDirectories = false;
   panel.title = "浏览";
-  panel.message = "选择一个输入文件夹，或一组 FASTQ 文件";
+  panel.message = "{message}";
   panel.prompt = "选择";
+  panel.level = $.NSModalPanelWindowLevel;
+  panel.center;
+  panel.makeKeyAndOrderFront(null);
   var result = panel.runModal;
-  if (result != $.NSModalResponseOK) {
+  if (result != $.NSModalResponseOK) {{
     return "";
-  }
+  }}
   var urls = panel.URLs;
   var paths = [];
-  for (var i = 0; i < urls.count; i++) {
+  for (var i = 0; i < urls.count; i++) {{
     paths.push(ObjC.unwrap(urls.objectAtIndex(i).path));
-  }
+  }}
   return paths.join("\\n");
-}
+}}
 """
+
+
+def _run_macos_open_panel(script: str) -> list[str] | None:
     completed = subprocess.run(
         ["osascript", "-l", "JavaScript", "-e", script],
         check=False,
@@ -69,8 +124,35 @@ function run() {
     return [line for line in text.splitlines() if line]
 
 
+def _choose_input_macos() -> list[str] | None:
+    return _run_macos_open_panel(
+        _macos_open_panel_script(
+            choose_files=True,
+            choose_directories=True,
+            multiple=True,
+            message=CHOOSE_PROMPT,
+        )
+    )
+
+
+def _choose_directory_macos() -> str | None:
+    paths = _run_macos_open_panel(
+        _macos_open_panel_script(
+            choose_files=False,
+            choose_directories=True,
+            multiple=False,
+            message=OUTPUT_PROMPT,
+        )
+    )
+    if not paths:
+        return None
+    return paths[0]
+
+
 def _choose_input_tk(parent: tk.Misc, start: Path) -> list[str] | None:
     dialog = _InputChooser(parent, start)
+    dialog.lift()
+    dialog.focus_force()
     parent.wait_window(dialog)
     return dialog.result
 
@@ -84,6 +166,8 @@ class _InputChooser(tk.Toplevel):
         self.transient(parent)
         self.grab_set()
         self.geometry("720x480")
+        self.lift()
+        self.focus_force()
 
         ttk.Label(self, text=CHOOSE_PROMPT).pack(anchor="w", padx=12, pady=(12, 4))
         self.path_var = tk.StringVar(value=str(self.current))
