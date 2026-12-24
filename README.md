@@ -21,7 +21,7 @@ CAP3 仅限非营利使用。出处见 `tools/README.md` 和图形界面的关�
 5. 用 FLASH 合并双端 reads。有引物分类时，CAP 和 NCAP 分开合并。
 6. 去掉短于 500 bp 的合并 reads，再用 cd-hit-est 去冗余。完全相同、整段包含、以及反向互补的序列归入同一 cluster。
 7. 只保留 cluster 计数达到阈值的代表序列。
-8. CAP 一类用 CAP3 组装，主交付物是 `{样本名}.contigs.fasta`。NCAP 一类不做 CAP3，主交付物是 `{样本名}.ncap.fasta`。没有引物分类时，全部 reads 仍做 CAP3 组装。
+8. CAP 一类用 CAP3 组装，主交付物是 `{样本名}.contigs.fasta`。NCAP 一类不做 CAP3，主交付物是 `{样本名}.ncap.fasta`。没有引物分类时，全部 reads 做 CAP3 组装。
 
 失败样本会记入汇总，其余样本继续。
 
@@ -53,9 +53,9 @@ CAP3 仅限非营利使用。出处见 `tools/README.md` 和图形界面的关�
 - `parameters.txt`：本轮实际使用的分析参数
 - 其余为清洁 reads、质控报告、合并结果、去冗余结果和日志
 
-质控汇总表头使用英文：`sample`、`raw_read_pairs`、`clean_reads`、`primer_kept_pairs`、`cap_primer_kept_pairs`、`ncap_primer_kept_pairs`、`merged_reads`、`cap_merged_reads`、`ncap_merged_reads`、`unique_sequences`、`cap_unique_sequences`、`ncap_unique_sequences`、`filtered_sequences`、`cap_filtered_sequences`、`ncap_filtered_sequences`、`contigs`、`status`、`note`。`raw_read_pairs` 是第一轮 fastp 过滤前的 read pairs 数；`clean_reads` 是第二轮 fastp 之后的总 reads 条数。有引物分类时，去引物之后的计数写入 CAP 和 NCAP 分列，原来的单列留空；`contigs` 只记 CAP。没有引物分类时，仍用原来的单列，分列留空。已完成的步骤写实际数字，包括 0；未做到的步骤留空。文件中的计数是纯数字，并用逗号分列、带 BOM 的 UTF-8 写出，便于 Excel 直接打开。图形界面的批次质控汇总表把计数列显示为带逗号的三位分隔。
+质控汇总表头使用英文：`sample`、`raw_read_pairs`、`clean_reads`、`primer_kept_pairs`、`cap_primer_kept_pairs`、`ncap_primer_kept_pairs`、`merged_reads`、`cap_merged_reads`、`ncap_merged_reads`、`unique_sequences`、`cap_unique_sequences`、`ncap_unique_sequences`、`filtered_sequences`、`cap_filtered_sequences`、`ncap_filtered_sequences`、`contigs`、`status`、`note`。`raw_read_pairs` 是第一轮 fastp 过滤前的 read pairs 数；`clean_reads` 是第二轮 fastp 之后的总 reads 条数。有引物分类时，去引物之后的计数写入 `cap_primer_kept_pairs`、`ncap_primer_kept_pairs`、`cap_merged_reads`、`ncap_merged_reads`、`cap_unique_sequences`、`ncap_unique_sequences`、`cap_filtered_sequences`、`ncap_filtered_sequences`，`primer_kept_pairs`、`merged_reads`、`unique_sequences`、`filtered_sequences` 留空；`contigs` 只记 CAP。没有引物分类时，计数写入 `primer_kept_pairs`、`merged_reads`、`unique_sequences`、`filtered_sequences`，分列留空。已完成的步骤写实际数字，包括 0；未做到的步骤留空。文件中的计数是纯数字，并用逗号分列、带 BOM 的 UTF-8 写出，便于 Excel 直接打开。图形界面的批次质控汇总表把计数列显示为带逗号的三位分隔。
 
-图形界面把每次结果写到 `输出目录/批次名/`。命令行 `--output` 仍直接写入所给路径。分析结束后可以修改参数，再对同一写入位置重新分析。若已有样本结果，界面会询问是否覆盖。要保留上一轮结果时，图形界面改用另一个批次名，命令行改用另一个 `--output`。
+图形界面把每次结果写到 `输出目录/批次名/`。命令行 `--output` 直接写入所给路径。分析结束后可以修改参数，再对同一写入位置重新分析。若已有样本结果，界面会询问是否覆盖。要保留上一轮结果时，图形界面改用另一个批次名，命令行改用另一个 `--output`。
 
 ## 图形界面
 
